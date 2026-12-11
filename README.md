@@ -86,7 +86,7 @@ Vaquero runs on an open-source AI model, right on your machine. No photo, face o
 2. Open it and drag **Vaquero** onto **Applications**.
 3. Open Vaquero and click **Allow** when macOS asks about a folder.
 
-Or with Homebrew: `brew install --cask bitwise-0x/tap/vaquero`
+Or with [Homebrew](https://brew.sh), from the [BitWise-0x tap](https://github.com/BitWise-0x/homebrew-tap/blob/main/Casks/vaquero.rb): `brew install --cask bitwise-0x/tap/vaquero`
 
 Requires an Apple Silicon Mac with macOS 14 or later. The first launch downloads the face model (about 290 MB).
 

@@ -10,10 +10,10 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python"/>
   <img src="https://img.shields.io/badge/Qt-41CD52?style=for-the-badge&logo=qt&logoColor=white" alt="Qt"/>
-  <img src="https://img.shields.io/badge/ONNX_Runtime-efb146?style=for-the-badge&logo=onnx&logoColor=0c0f0e" alt="ONNX Runtime"/>
+  <img src="https://img.shields.io/badge/ONNX_Runtime-fdbe45?style=for-the-badge&logo=onnx&logoColor=0c0f0e" alt="ONNX Runtime"/>
   <img src="https://img.shields.io/badge/Core_ML-000000?style=for-the-badge&logo=apple&logoColor=white" alt="Core ML"/>
 	<br>
-  <img src="https://img.shields.io/github/v/release/BitWise-0x/Vaquero?style=flat-square&color=efb146" alt="Latest release"/>
+  <img src="https://img.shields.io/github/v/release/BitWise-0x/Vaquero?style=flat-square&color=fdbe45" alt="Latest release"/>
   <img src="https://img.shields.io/badge/macOS_14+-Apple_Silicon-000000?style=flat-square&logo=apple&logoColor=white" alt="macOS 14 or later on Apple Silicon"/>
   <img src="https://img.shields.io/badge/model-InsightFace_buffalo__l-orange?style=flat-square" alt="InsightFace buffalo_l"/>
   <img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT license"/>
@@ -125,9 +125,9 @@ flowchart LR
     learn --> scan["It checks every photo<br>and video in a folder"]
     scan --> review["You check<br>the matches"]
     review --> done["Copy, move or organize<br>them as you see fit"]
-    classDef default fill:#efb146,stroke:#a96a19,stroke-width:2px,color:#0c0f0e
+    classDef default fill:#fdbe45,stroke:#a96a19,stroke-width:2px,color:#0c0f0e
     classDef quiet fill:#1b221f,stroke:#2e3733,stroke-width:2px,color:#e7ece8
-    linkStyle default stroke:#efb146,stroke-width:2px
+    linkStyle default stroke:#fdbe45,stroke-width:2px
 ```
 
 For each photo or video:
@@ -139,9 +139,9 @@ flowchart LR
     faces --> same{"Is one of them<br>the person?"}
     same --> someone["Someone else:<br>stays where it is"]
     same --> match["It's them:<br>listed as a match"]
-    classDef default fill:#efb146,stroke:#a96a19,stroke-width:2px,color:#0c0f0e
+    classDef default fill:#fdbe45,stroke:#a96a19,stroke-width:2px,color:#0c0f0e
     classDef quiet fill:#1b221f,stroke:#2e3733,stroke-width:2px,color:#e7ece8
-    linkStyle default stroke:#efb146,stroke-width:2px
+    linkStyle default stroke:#fdbe45,stroke-width:2px
     class noface,someone quiet
 ```
 

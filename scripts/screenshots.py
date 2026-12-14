@@ -263,7 +263,7 @@ def trim_run(w: ui.Window) -> None:
     trimmed = video.with_name(f"{video.stem}.{REFS.name}.mp4")
     w.scan_person = REFS.name
     w.progress_line = None
-    w.resize(w.width(), 1180)
+    w.resize(w.width(), 1050)
     ui.section("Trim")
     ui.log.info("trimming %s to %s, threshold %.2f", video.name, REFS.name, w.threshold.value(),
                 extra={"link": video, "link_text": video.name})

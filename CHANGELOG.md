@@ -2,6 +2,31 @@
 
 <!-- version list -->
 
+## v0.32.0 (2026-12-14)
+
+### Documentation
+
+- Homebrew install
+  ([`84c4840`](https://github.com/BitWise-0x/Vaquero/commit/84c48400ffffecbc572fa45c9c0618c188015a2c))
+
+- Homebrew install on the Install page
+  ([`1098680`](https://github.com/BitWise-0x/Vaquero/commit/109868001f0999ee024dfc39464a4751b1f585de))
+
+- Link Homebrew and the Vaquero cask
+  ([`246da37`](https://github.com/BitWise-0x/Vaquero/commit/246da378caee90dc61e0fe7f6658885eb3fc4a7e))
+
+- README accent matches the site's dark-mode accent
+  ([`8ebb348`](https://github.com/BitWise-0x/Vaquero/commit/8ebb3482b1045e0536582910079ceb673898ad2b))
+
+- Social preview image
+  ([`a8f3062`](https://github.com/BitWise-0x/Vaquero/commit/a8f306295b7c3cb6519a93c5f904207751bf82c3))
+
+### Features
+
+- Trim a matched video to the person
+  ([`1b277f1`](https://github.com/BitWise-0x/Vaquero/commit/1b277f19629c541bc0fdb792e8bd3c945d46b295))
+
+
 ## v0.31.2 (2026-11-22)
 
 ### Bug Fixes

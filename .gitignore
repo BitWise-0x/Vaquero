@@ -9,3 +9,6 @@ vaquero-moves.csv
 models/
 node_modules/
 .astro/
+
+.claude/
+CLAUDE.md

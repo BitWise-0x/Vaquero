@@ -1,7 +1,7 @@
 """Vaquero's menu bar icon and its menu: what is running, how far along, and the actions that need no window.
 
-Idle, the icon is a template image, which macOS tints for whatever is behind the menu bar. While a scan, copy, move
-or download runs, the amber scan line sweeps across it as in the window header: those frames are drawn in color,
+Idle, the icon is a template image, which macOS tints for whatever is behind the menu bar. While a scan, copy, move,
+trim or download runs, the amber scan line sweeps across it as in the window header: those frames are drawn in color,
 the buffalo and corners in the menu bar's own light or dark, read from the icon's appearance each sweep.
 
 The menu opens on the progress of the running job: an amber bar with the percentage, then what is running and the
@@ -71,7 +71,9 @@ def fraction(done: int, total: int) -> float:
     return min(done / total, 1.0) if total > 0 else 0.0
 
 
-VERBS = {"scan": "Scanning", "download": "Downloading", "copy": "Copying", "move": "Moving", "undo": "Undoing"}
+VERBS = {
+    "scan": "Scanning", "download": "Downloading", "copy": "Copying", "move": "Moving", "undo": "Undoing", "trim": "Trimming",
+}
 
 
 def progress_text(label: str, done: int, total: int) -> str:
@@ -79,6 +81,8 @@ def progress_text(label: str, done: int, total: int) -> str:
     verb = VERBS.get(label, label.capitalize())
     if label == "download":
         return f"{verb} {done / 1e6:,.0f} of {total / 1e6:,.0f} MB"
+    if label == "trim":  # counted in thousandths of the video
+        return f"{verb} {done * 100 // total if total else 0}%"
     return f"{verb} {done:,} of {total:,}"
 
 

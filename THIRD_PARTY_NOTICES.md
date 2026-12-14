@@ -13,6 +13,7 @@ Vaquero is MIT licensed (see `LICENSE`). The app bundles the libraries below, ea
 | libheif | LGPL-3.0 | https://github.com/strukturag/libheif |
 | libde265 | LGPL-3.0 | https://github.com/strukturag/libde265 |
 | Pillow | MIT-CMU | https://python-pillow.org/ |
+| PyObjC | MIT | https://github.com/ronaldoussoren/pyobjc |
 
 Qt, PySide6, FFmpeg, libheif and libde265 are linked dynamically and ship as separate libraries inside `Vaquero.app/Contents/Frameworks`, so they can be replaced with other builds of the same version. Their source code is available from the links above.
 

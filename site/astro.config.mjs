@@ -81,6 +81,7 @@ addEventListener('gesturestart', (e) => e.preventDefault());`,
 					items: [
 						'docs/install',
 						'docs/using',
+						'docs/trim',
 						'docs/reference-photos',
 						'docs/files',
 						'docs/how-it-works',

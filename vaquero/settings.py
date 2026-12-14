@@ -1,4 +1,5 @@
-"""The Settings window: where Vaquero shows up, what macOS lets it reach, where its files are, and repairs."""
+"""The Settings window: where Vaquero shows up, how Trim cuts videos, what macOS lets it reach, where its files are,
+and repairs."""
 
 from __future__ import annotations
 
@@ -8,13 +9,17 @@ import shutil
 import threading
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QObject, Qt, QUrl, Signal
+from pathlib import Path
+
+from PySide6.QtCore import QObject, QSettings, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
+    QFormLayout,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
@@ -22,11 +27,14 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSpinBox,
+    QToolButton,
     QVBoxLayout,
+    QWidget,
 )
 
 from vaquero import access, logs, macos, remote, theme
 from vaquero.remote import JOURNAL, LOG_DIR, MODELS_DIR
+from vaquero.trim import Format, Search, TrimOptions
 
 if TYPE_CHECKING:
     from vaquero.app import Window
@@ -39,6 +47,35 @@ SHOW_IN_DOCK_KEY = "show_in_dock"
 SHOW_IN_MENU_BAR_KEY = "show_in_menu_bar"
 MENU_BAR_HINT_KEY = "menu_bar_hint_shown"
 KEEP_SCANS_KEY = "scan_logs_kept"
+TRIM_FORMAT_KEY = "trim_format"
+TRIM_SEARCH_KEY = "trim_search"
+TRIM_MARGIN_KEY = "trim_margin"
+TRIM_TO_DEST_KEY = "trim_to_destination"
+TRIM_URL = "https://vaquero.bitwise0x.com/docs/trim/"
+
+# label, stored value; the first is the default
+TRIM_FORMATS = (("HEVC, smaller files", Format.HEVC.value), ("H.264, plays on older devices", Format.H264.value))
+TRIM_SEARCHES = (
+    ("Standard: a frame each second", Search.STANDARD.value),
+    ("Fast: a frame every 2 seconds", Search.FAST.value),
+    ("Thorough: a frame every half second", Search.THOROUGH.value),
+)
+TRIM_MARGINS = (("None, cut tight", 0.0), ("Half a second", 0.5), ("One second", 1.0))
+TRIM_PLACES = (("Beside the original video", False), ("In the destination folder", True))
+
+
+def trim_options(settings: QSettings, destination: str) -> TrimOptions:
+    """The Trim settings; an unknown stored value reads as the default."""
+    fmt = settings.value(TRIM_FORMAT_KEY, Format.HEVC.value, type=str)
+    search = settings.value(TRIM_SEARCH_KEY, Search.STANDARD.value, type=str)
+    margin = settings.value(TRIM_MARGIN_KEY, 0.0, type=float)
+    to_dest = settings.value(TRIM_TO_DEST_KEY, False, type=bool) and bool(destination.strip())
+    return TrimOptions(
+        format=Format(fmt) if fmt in Format._value2member_map_ else Format.HEVC,
+        search=Search(search) if search in Search._value2member_map_ else Search.STANDARD,
+        margin=margin if margin in {m for _, m in TRIM_MARGINS} else 0.0,
+        folder=Path(destination.strip()).expanduser() if to_dest else None,
+    )
 STATE_COLORS = {access.FolderState.OK: theme.MATCH, access.FolderState.NOT_SET: theme.DIM}
 
 
@@ -56,6 +93,7 @@ class SettingsDialog(QDialog):
         self.setWindowTitle("Settings")
         layout = QVBoxLayout(self)
         layout.addWidget(self._general())
+        layout.addWidget(self._trim())
         layout.addWidget(self._access())
         layout.addWidget(self._files())
         layout.addWidget(self._maintenance())
@@ -90,7 +128,7 @@ class SettingsDialog(QDialog):
         grid.addWidget(self.login)
         grid.addWidget(self.login_note)
 
-        notify = QCheckBox("Notify me when a scan, copy or move finishes in the background")
+        notify = QCheckBox("Notify me when a scan, copy, move or trim finishes in the background")
         notify.setChecked(self.settings.value(NOTIFY_KEY, True, type=bool))
         notify.toggled.connect(lambda on: self.settings.setValue(NOTIFY_KEY, on))
         grid.addWidget(notify)
@@ -98,6 +136,64 @@ class SettingsDialog(QDialog):
         updates.setChecked(self.settings.value(AUTO_UPDATE_KEY, True, type=bool))
         updates.toggled.connect(lambda on: self.settings.setValue(AUTO_UPDATE_KEY, on))
         grid.addWidget(updates)
+        return box
+
+    # Trim
+
+    def _choice(self, key: str, choices: tuple, kind: type) -> QComboBox:
+        combo = QComboBox()
+        for label, value in choices:
+            combo.addItem(label, value)
+        saved = self.settings.value(key, choices[0][1], type=kind)
+        combo.setCurrentIndex(next((i for i, (_, v) in enumerate(choices) if v == saved), 0))
+        combo.currentIndexChanged.connect(lambda _: self.settings.setValue(key, combo.currentData()))
+        return combo
+
+    @staticmethod
+    def _hinted(control: QComboBox, hint: str) -> QWidget:
+        """control above a muted one-line hint."""
+        holder = QWidget()
+        column = QVBoxLayout(holder)
+        column.setContentsMargins(0, 0, 0, 4)
+        column.setSpacing(2)
+        note = QLabel(hint)
+        note.setStyleSheet(f"color: {theme.MUTED}")
+        note.setWordWrap(True)
+        column.addWidget(control)
+        column.addWidget(note)
+        return holder
+
+    def _trim(self) -> QGroupBox:
+        box = QGroupBox("Trim")
+        form = QFormLayout(box)
+        intro = QLabel(
+            "Trim cuts a matched video down to the scenes with the person and saves them as a new video. "
+            "Start it with <b>Trim</b> at the end of the video's line in the log, after a scan."
+        )
+        intro.setStyleSheet(f"color: {theme.MUTED}")
+        intro.setWordWrap(True)
+        more = QToolButton()
+        more.setText("!")
+        more.setToolTip("Trim on the Vaquero website: what it does, with screenshots")
+        more.setFixedSize(24, 24)
+        more.setStyleSheet(f"color: {theme.SIGNAL}; border-color: {theme.SIGNAL_DIM};")
+        more.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(TRIM_URL)))
+        row = QHBoxLayout()
+        row.addWidget(intro, 1)
+        row.addWidget(more, 0, Qt.AlignmentFlag.AlignTop)
+        form.addRow(row)
+        self.trim_format = self._choice(TRIM_FORMAT_KEY, TRIM_FORMATS, str)
+        self.trim_search = self._choice(TRIM_SEARCH_KEY, TRIM_SEARCHES, str)
+        self.trim_margin = self._choice(TRIM_MARGIN_KEY, TRIM_MARGINS, float)
+        self.trim_place = self._choice(TRIM_TO_DEST_KEY, TRIM_PLACES, bool)
+        form.addRow("Video format", self._hinted(self.trim_format, "Highest quality either way."))
+        form.addRow("Finding the person", self._hinted(
+            self.trim_search, "Thorough catches brief scenes, in twice the time."
+        ))
+        form.addRow("Extra around each scene", self._hinted(
+            self.trim_margin, "Video kept before and after each scene with the person."
+        ))
+        form.addRow("Save trimmed videos", self._hinted(self.trim_place, "The destination folder set in the main window."))
         return box
 
     def _presence_changed(self) -> None:

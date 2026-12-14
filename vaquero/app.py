@@ -97,9 +97,12 @@ from vaquero.settings import (
     NOTIFY_KEY,
     SHOW_IN_DOCK_KEY,
     SHOW_IN_MENU_BAR_KEY,
+    TRIM_URL,
     SettingsDialog,
+    trim_options,
 )
 from vaquero.remote import DEFAULT_PACK, JOURNAL, LOG_DIR, MODELS_DIR, RemoteError, parse_version
+from vaquero.trim import TrimCancelled, TrimOptions, can_trim, trim_video
 from vaquero.engine import (
     DEFAULT_VIDEO_FRAMES,
     Conflict,
@@ -215,11 +218,21 @@ share without one) is kept, and the new file numbered.</li>
 <h3>Buttons</h3>
 <ul>
 <li><span class="term">Scan</span>: checks every file and lists the matches. Moves nothing.</li>
-<li><span class="term">Cancel</span>: stops a scan, move or copy after the current file, once you confirm.</li>
+<li><span class="term">Cancel</span>: stops a scan, move, copy or trim after the current file, once you confirm.</li>
 <li><span class="term">Round up</span>: moves or copies the matches to the destination, per <b>Move</b> / <b>Copy</b>.</li>
-<li><span class="term">Quit</span>: closes Vaquero. With a scan, move, copy or download running, it asks first, then stops
+<li><span class="term">Quit</span>: closes Vaquero. With a scan, move, copy, trim or download running, it asks first, then stops
 it after the current file. A model or update download picks up where it stopped the next time.</li>
 </ul>
+
+<h3>Trim</h3>
+<p>A matched MOV, MP4 or M4V video ends its log line with <b>Trim</b>; right-clicking its name offers
+<b>Trim to Person</b>. Either cuts the video down to the stretches where the person is on screen, with frames that show
+them alongside others kept. The new video is saved, by default beside the original, as <code>name.&lt;reference folder&gt;.mp4</code>,
+at the highest quality Apple's encoder offers; the original is left as it is, and the new video keeps its capture date.
+Trim uses the scan's reference photos and the current match threshold. By default it looks at one frame a second
+through the whole video, then six a second around each sighting, so a long video takes a few minutes. Cancel stops it and writes
+nothing. <b>Vaquero &gt; Settings</b> sets the format (HEVC or H.264), how often the whole video is checked, a margin
+kept around each stretch, and whether the new video goes beside the original or into the destination folder. <a href="{trim_url}">More on the website</a>, with screenshots.</p>
 
 <h3>Undo</h3>
 <p><b>Edit &gt; Undo</b> (<b>⌘Z</b>) reverses the last copy or move: moved files go back to where they were, copies go to
@@ -240,7 +253,7 @@ menu opens on the job's progress bar and time left, with Cancel, Scan, Undo and 
 <p>Above the log, <b>Scanned</b> counts files done and <b>Matches found</b> counts matches so far, in amber.
 The line ends with <b>DONE</b> or <b>CANCELLED</b>.</p>
 <p>The log is split into sections: <b>Setup</b>, <b>References</b>, <b>Scanning</b>, <b>Matches</b>,
-<b>Result</b>, then <b>Move</b> or <b>Copy</b>. Click a file or folder name in the log to open it, Option-click to show it in the
+<b>Result</b>, then <b>Move</b> or <b>Copy</b>, and <b>Trim</b>. Click a file or folder name in the log to open it, Option-click to show it in the
 Finder, or right-click it to copy its path. Hover over a name for its full path.</p>
 <p>Each reference photo shows <code>kept</code> and how closely its face matches the other reference photos.
 One showing a different person is dropped, with a warning.</p>
@@ -275,22 +288,35 @@ class LogView(QTextBrowser):
     its path."""
 
     reveal_requested = Signal(QUrl)
+    trim_requested = Signal(Path)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.trimmable: Callable[[Path], bool] = lambda _: False  # the window's matched videos
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:  # noqa: N802 (Qt override)
         self.link_menu(event.pos()).exec(event.globalPos())
 
     def link_menu(self, pos: QPoint) -> QMenu:
-        """The right-click menu at pos: Open, Show in Finder and Copy Path above the usual items on a link."""
+        """The right-click menu at pos: Open, Show in Finder and Copy Path above the usual items on a link, plus
+        Trim to Person on a video; a Trim link offers only that."""
         href = self.anchorAt(pos)
         menu = self.createStandardContextMenu(pos)
-        if href:
+        first = menu.actions()[0] if menu.actions() else None
+        if (video := trim_target(href)) is not None:
+            action = QAction("Trim to Person", menu)
+            action.triggered.connect(lambda: self.trim_requested.emit(video))
+            menu.insertAction(first, action)
+            menu.insertSeparator(first)
+        elif href:
             url = QUrl(href)
-            first = menu.actions()[0] if menu.actions() else None
             items = [
                 ("Open", lambda: self.anchorClicked.emit(url)),
                 ("Show in Finder", lambda: self.reveal_requested.emit(url)),
                 ("Copy Path", lambda: QApplication.clipboard().setText(url.toLocalFile())),
             ]
+            if self.trimmable(Path(url.toLocalFile())):
+                items.append(("Trim to Person", lambda: self.trim_requested.emit(Path(url.toLocalFile()))))
             for text, slot in items:
                 action = QAction(text, menu)
                 action.triggered.connect(slot)
@@ -322,6 +348,16 @@ QUEUED = Qt.ConnectionType.QueuedConnection
 
 BAR_CELLS = 30
 BUFFALO_URL = QUrl("vaquero:buffalo")
+TRIM_PREFIX = "vaquero:trim:"
+
+
+def trim_href(path: Path) -> str:
+    return TRIM_PREFIX + QUrl.fromLocalFile(str(path)).toString(QUrl.ComponentFormattingOption.FullyEncoded)
+
+
+def trim_target(href: str) -> Path | None:
+    """The video a Trim link in the log points at, None for any other link."""
+    return Path(QUrl(href[len(TRIM_PREFIX):]).toLocalFile()) if href.startswith(TRIM_PREFIX) else None
 
 
 def cocoa() -> bool:
@@ -406,6 +442,9 @@ def colorize(record: logging.LogRecord) -> str:
         body = f'<b style="color:{DONE_COLOR}">{text}</b>'
     else:
         body = text
+    if (video := getattr(record, "trim", None)) is not None:
+        href = html.escape(trim_href(video), quote=True)
+        body += f' <span style="color:{TIME_COLOR}">·</span> <a href="{href}" style="color:{theme.SIGNAL}">Trim</a>'
     return f'<span style="color:{TIME_COLOR}">{stamp}</span>&nbsp; {body}'
 
 
@@ -575,6 +614,7 @@ class ScanWorker(Job):
         self.threshold = threshold
         self._cancel = False
         self.ref_count = 0
+        self.matcher: FaceMatcher | None = None  # kept for Trim, with the references this scan loaded
         self.results: list[ScanResult] = []  # filled as the scan runs, so an early stop still hands back what it found
 
     def cancel(self) -> None:
@@ -586,6 +626,7 @@ class ScanWorker(Job):
             section("References")
             matcher.load_references(self.refs)
             self.ref_count = matcher.ref_count
+            self.matcher = matcher
             if self._cancel:
                 log.warning("scan cancelled before scanning")
                 self._emit_end(self.finished, [], True, self.ref_count, "")
@@ -680,6 +721,38 @@ class UndoWorker(Job):
             self._emit_end(self.failed, logs.describe(e))
 
 
+class TrimWorker(Job):
+    progress = Signal(int, int)  # per mille done, 1000
+    finished = Signal(object, bool)  # (new file, stretches) or None when no frame matched; cancelled
+    failed = Signal(str)
+
+    def __init__(self, matcher: FaceMatcher, video: Path, person: str, threshold: float, options: TrimOptions) -> None:
+        super().__init__()
+        self.matcher, self.video, self.person, self.threshold, self.options = matcher, video, person, threshold, options
+        self._cancel = False
+
+    def cancel(self) -> None:
+        self._cancel = True
+
+    def run(self) -> None:
+        try:
+            # on this thread: a stat on a share that stopped answering can hang for a minute
+            if drive := logs.missing_volume(self.video):
+                raise OSError(f"{self.video.name} is on {drive}, which is not connected")
+            if not self.video.is_file():
+                raise FileNotFoundError(f"no longer there: {self.video}")
+            result = trim_video(
+                self.matcher, self.video, self.person, self.threshold,
+                lambda f: self.progress.emit(round(f * 1000), 1000), lambda: self._cancel, self.options,
+            )
+            self._emit_end(self.finished, result, False)
+        except TrimCancelled:
+            self._emit_end(self.finished, None, True)
+        except Exception as e:  # surfaced in the UI and log, the worker thread must not die silently
+            log.error("trim stopped: %s", logs.describe(e), exc_info=True)
+            self._emit_end(self.failed, logs.describe(e))
+
+
 class TaskWorker(Job):
     """Runs fn(progress, cancelled) on a worker thread: model download, update check, update download."""
 
@@ -755,6 +828,9 @@ class Window(QMainWindow):
         self.transfer_mode = Transfer.MOVE
         self.scan_root: Path | None = None
         self.scan_report: Path | None = None  # the newest scan's CSV, which each copy or move adds its dispositions to
+        self.scan_matcher: FaceMatcher | None = None  # the newest scan's model and references, for Trim
+        self.scan_person = ""  # its reference folder's name, for the trimmed file's name
+        self.trimming = Path()  # the video a running trim works on
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -780,6 +856,13 @@ class Window(QMainWindow):
         help_btn.setToolTip("Help: what Vaquero does and what each setting means")
         help_btn.setFixedSize(32, 32)
         help_btn.clicked.connect(self.show_help)
+        settings_btn = QToolButton()
+        settings_btn.setText("\u2699\ufe0e")  # the gear as text, so it takes the button's color like the ?
+        settings_btn.setStyleSheet("font-size: 16pt;")
+        settings_btn.setToolTip("Settings (⌘,)")
+        settings_btn.setFixedSize(32, 32)
+        settings_btn.clicked.connect(self.show_settings)
+        top.addWidget(settings_btn)
         top.addWidget(help_btn)
         outer.addLayout(top)
         outer.addSpacing(10)
@@ -900,6 +983,8 @@ class Window(QMainWindow):
         self.log_view.anchorClicked.connect(self._open_link)
         self.log_view.reveal_requested.connect(lambda url: self._open_link(url, reveal=True))
         self.log_view.highlighted.connect(self._hover_link)
+        self.log_view.trim_requested.connect(self.trim)
+        self.log_view.trimmable = lambda p: any(r.path == p and r.kind == "video" and can_trim(p) for r in self._matches())
         self.log_view.document().setMaximumBlockCount(5000)
         self.log_view.setMinimumHeight(300)
         log_layout.addWidget(self.log_view)
@@ -1052,6 +1137,7 @@ class Window(QMainWindow):
         text.setHtml(HELP_HTML.format(
             version=__version__, review=REVIEW_BELOW, threshold=DEFAULT_THRESHOLD,
             match=MATCH_COLOR, warn=LEVEL_COLORS[logging.WARNING], error=LEVEL_COLORS[logging.ERROR], done=DONE_COLOR,
+            trim_url=TRIM_URL,
         ))
         layout.addWidget(text)
         close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
@@ -1547,6 +1633,7 @@ class Window(QMainWindow):
             f"{self.frames.value()} frames each" if self.videos.isChecked() else "off",
         )
         self.scan_root, self.scan_report = source, report
+        self.scan_matcher, self.scan_person = None, refs.name
         job = ScanWorker(
             pack,
             refs,
@@ -1632,6 +1719,8 @@ class Window(QMainWindow):
 
     def _on_finished(self, results: list[ScanResult], cancelled: bool, refs: int, stopped: str) -> None:
         self.results = results
+        if isinstance(self.job, ScanWorker):
+            self.scan_matcher = self.job.matcher
         self._set_busy(False)
         self._update_match_count()
         matches = self._matches()
@@ -1640,9 +1729,10 @@ class Window(QMainWindow):
         for r in sorted(matches, key=lambda r: -r.score):
             kind = verdict(r, self.threshold.value())
             shown = str(r.path.relative_to(self.scan_root)) if self.scan_root and r.path.is_relative_to(self.scan_root) else str(r.path)
-            log.info(
-                "%s %.3f · refs %d/%d · %s", kind, r.score, r.agree, refs, shown, extra={"link": r.path, "link_text": shown}
-            )
+            link = {"link": r.path, "link_text": shown}
+            if r.kind == "video" and can_trim(r.path):
+                link["trim"] = r.path
+            log.info("%s %.3f · refs %d/%d · %s", kind, r.score, r.agree, refs, shown, extra=link)
         section("Result")
         videos = sum(r.kind == "video" for r in matches)
         log.info(
@@ -1650,6 +1740,8 @@ class Window(QMainWindow):
             len(matches), plural(len(matches) - videos, "photo"), plural(videos, "video"), len(results),
             " (cancelled)" if cancelled else "",
         )
+        if any(r.kind == "video" and can_trim(r.path) for r in matches):
+            log.info("Trim on a video line cuts it down to the person")
         if stopped:
             log.error("scan stopped early: %s; the %d files scanned before that are listed", stopped, len(results))
         if review:
@@ -1686,6 +1778,7 @@ class Window(QMainWindow):
             self.results = [r for r in self.results if r.path not in self.job.moved]
 
     def _on_failed(self, msg: str) -> None:
+        self.trimming = Path()
         self._record_dispositions()
         self._drop_moved()
         self._set_busy(False)
@@ -1734,6 +1827,57 @@ class Window(QMainWindow):
         job.progress.connect(self._on_transfer_progress, QUEUED)
         job.finished.connect(self._on_transfer_finished, QUEUED)
         self._run(job, f"a {mode.value}")
+
+    def trim(self, video: Path) -> None:
+        """Cut video down to the stretches with the newest scan's person, saved beside it."""
+        if self.busy or self.pending_check is not None or self.trimming != Path():  # incl. a scan's folder check
+            self.status.setText(f"Trim after {html.escape(self.task or 'the running job')} ends")
+            return
+        if self.scan_matcher is None:
+            self.status.setText("Trim needs a scan first")
+            return
+        if not self.log_view.trimmable(video):  # a link left from an earlier scan or threshold
+            self.status.setText("Trim works on this scan's matched videos at the current threshold")
+            return
+        options = trim_options(self.settings, self.dest.text())
+        section("Trim")
+        log.info("trimming %s to %s, threshold %.2f", video.name, self.scan_person, self.threshold.value(),
+                 extra={"link": video, "link_text": video.name})
+        where = options.folder or video.parent
+        log.info(
+            "%s, %s search, margin %s, saved in %s", options.format.name, options.search.value,
+            f"{options.margin:g} s" if options.margin else "none", where, extra={"link": where, "link_text": str(where)},
+        )
+        job = TrimWorker(self.scan_matcher, video, self.scan_person, self.threshold.value(), options)
+        job.progress.connect(self._on_trim_progress, QUEUED)
+        job.finished.connect(self._on_trim_finished, QUEUED)
+        self.trimming = video
+        self._run(job, "a trim")
+        self.status.setText(f"Trimming {html.escape(video.name)}")
+
+    def _on_trim_progress(self, done: int, total: int) -> None:
+        self.status.setText(f"Trimming {html.escape(self.trimming.name)} {status_value(f'{done // 10}%')}")
+        self._log_progress("trim", done, total, self.trimming.name)
+
+    def _on_trim_finished(self, result: tuple[Path, list[tuple[float, float]]] | None, cancelled: bool) -> None:
+        self._set_busy(False)
+        name = self.trimming.name
+        self.trimming = Path()  # free for the next trim only once this one is reported
+        if cancelled:
+            log.warning("trim cancelled, nothing written")
+            self._done(f"trim of {name} stopped, nothing written", cancelled=True, short=f"Trim of {name}")
+            return
+        if result is None:
+            log.warning("no frame of %s shows %s at threshold %.2f, nothing written", name, self.scan_person,
+                        self.threshold.value())
+            self._done(f"{name}: no frame shows {self.scan_person}, nothing written", short=f"Nothing to trim in {name}")
+            return
+        dst, keep = result
+        length = sum(b - a for a, b in keep)
+        clock = f"{int(length // 60)}:{length % 60:04.1f}"
+        log.info("trim done: %s · %s, %s · %s", name, plural(len(keep), "stretch"), clock, dst.name,
+                 extra={"link": dst, "link_text": dst.name})
+        self._done(f"trimmed {name} to {clock} in {dst.name}", short=f"Trimmed {name}")
 
     def _on_listing(self, found: int) -> None:
         self.status.setText(f"Listing files {status_value(f'{found:,} found')}")
@@ -1845,6 +1989,9 @@ class Window(QMainWindow):
     def _open_link(self, url: QUrl, reveal: bool = False) -> None:
         """A file opens in its app and a folder in the Finder; with Option held, or reveal, the Finder shows where
         it is instead. Something no longer there points at the nearest folder that is."""
+        if (video := trim_target(url.toString())) is not None:
+            self.trim(video)
+            return
         path = Path(url.toLocalFile())
         reveal = reveal or bool(QApplication.keyboardModifiers() & Qt.KeyboardModifier.AltModifier)
         if not path.exists():
@@ -1865,6 +2012,9 @@ class Window(QMainWindow):
         """The full path of a hovered link, since the log shows names relative to the scanned folder."""
         if url.isEmpty():
             QToolTip.hideText()
+            return
+        if (video := trim_target(url.toString())) is not None:
+            QToolTip.showText(QCursor.pos(), f"Trim {video.name} to the person", self.log_view)
             return
         QToolTip.showText(QCursor.pos(), f"{url.toLocalFile()}\nClick to open, Option-click to show in Finder", self.log_view)
 

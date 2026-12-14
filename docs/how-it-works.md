@@ -15,11 +15,18 @@ Everything runs on your Mac. No photo, face or log leaves it. The network is use
 4. **Scoring**: a file's score is its best face's cosine similarity to the reference face. A video takes the best across its sampled frames.
 5. **Copy or move**: files at or above the threshold are copied or moved when you click **Round up**.
 
+## Trim
+
+1. **Coarse pass**: one frame a second through the whole video (every 2 seconds or every half second, per Settings), each scored like a scan's frames. A frame counts when any face in it is at or above the threshold.
+2. **Fine pass**: six frames a second, one coarse step either side of each coarse hit. A video up to a minute long gets the fine pass throughout.
+3. **Stretches**: fine hits no more than two samples apart join into one stretch, kept with a fraction of a second either side, plus the margin from Settings.
+4. **Export**: AVFoundation joins the stretches back to back, video and audio only, and encodes them as HEVC or H.264 at its highest-quality preset, with the original's capture date, location, title and file date. The file is written under a hidden name and takes its real name only when complete. An export whose progress and file both stay still for a minute is started once more.
+
 ## Performance
 
 Both models run on the Neural Engine and GPU through Core ML. Files are read and decoded on four threads and the models run on two, ahead of the file being reported: reading, decoding and recognition overlap.
 
-On an M1 Max, a scan of 12-megapixel JPEGs runs at about 20 photos a second. HEIC photos take longer to decode.
+On an M1 Max, a scan of 12-megapixel JPEGs runs at about 20 photos a second. HEIC photos take longer to decode. Trimming an 86-minute 1080p HEVC video takes about 8 minutes, nearly all of it the coarse pass; the export of the kept stretches takes seconds.
 
 Folder listing reads each folder once, with no per-file lookups.
 

@@ -39,6 +39,7 @@ def test_progress_view_draws_an_amber_bar_and_a_short_line() -> None:
     assert menubar.progress_text("scan", 1225, 2486) == "Scanning 1,225 of 2,486"
     assert menubar.progress_text("download", 120_400_000, 288_621_354) == "Downloading 120 of 289 MB"
     assert menubar.progress_text("move", 3, 6) == "Moving 3 of 6"
+    assert menubar.progress_text("trim", 345, 1000) == "Trimming 34%"
     assert menubar.fraction(5, 0) == 0.0 and menubar.fraction(300, 200) == 1.0
     QApplication.instance() or QApplication([])
     view = menubar.ProgressView()
@@ -308,3 +309,133 @@ def test_the_result_counts_photo_and_video_matches(w: "ui.Window", tmp_path: Pat
         w._on_finished(results, False, 3, "")
 
     assert "scan done: 3 matches (2 photos, 1 video) of 4 files" in caplog.messages
+
+
+def test_trim_links_appear_only_on_videos_apple_can_read(w: "ui.Window", tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    import logging
+
+    from vaquero.engine import ScanResult
+
+    w.scan_root = tmp_path
+    results = [
+        ScanResult(tmp_path / "a.jpg", "image", 0.7, 1, 3),
+        ScanResult(tmp_path / "b.mov", "video", 0.7, 1, 3),
+        ScanResult(tmp_path / "c.mkv", "video", 0.7, 1, 3),
+    ]
+    with caplog.at_level(logging.INFO, logger=ui.log.name):
+        w._on_finished(results, False, 3, "")
+
+    lines = {Path(r.link).name: ui.colorize(r) for r in caplog.records if getattr(r, "link", None) and r.getMessage().startswith("match")}
+    assert ui.TRIM_PREFIX in lines["b.mov"]
+    assert ui.TRIM_PREFIX not in lines["a.jpg"] and ui.TRIM_PREFIX not in lines["c.mkv"]
+    assert ui.trim_target(ui.trim_href(tmp_path / "b.mov")) == tmp_path / "b.mov"
+    assert "Trim on a video line cuts it down to the person" in caplog.messages
+
+
+def test_right_click_offers_trim_on_matched_videos_only(w: "ui.Window", tmp_path: Path) -> None:
+    from PySide6.QtCore import QPoint
+
+    from vaquero.engine import ScanResult
+
+    video = touch(tmp_path / "b.mov")
+    other = touch(tmp_path / "b.Anna.mp4")
+    w.results = [ScanResult(video, "video", 0.7, 1, 3)]
+    w.log_view.setHtml(
+        f'<p><a href="{QUrl.fromLocalFile(str(video)).toString()}">b.mov</a></p>'
+        f'<p><a href="{ui.trim_href(video)}">Trim</a></p>'
+    )
+    w.log_view.resize(400, 200)
+    w.show()
+    QApplication.processEvents()
+
+    on_name = [a.text() for a in w.log_view.link_menu(QPoint(8, 8)).actions() if not a.isSeparator()]
+    assert on_name[:4] == ["Open", "Show in Finder", "Copy Path", "Trim to Person"]
+    y = w.log_view.document().documentLayout().blockBoundingRect(w.log_view.document().findBlockByNumber(1)).center().y()
+    on_trim = [a.text() for a in w.log_view.link_menu(QPoint(8, int(y))).actions() if not a.isSeparator()]
+    assert on_trim[0] == "Trim to Person" and "Open" not in on_trim
+    w.log_view.setHtml(f'<a href="{QUrl.fromLocalFile(str(other)).toString()}">b.Anna.mp4</a>')
+    QApplication.processEvents()
+    assert "Trim to Person" not in [a.text() for a in w.log_view.link_menu(QPoint(8, 8)).actions()]  # a trimmed result
+
+
+def wait_until(done, seconds: float = 30) -> None:
+    import time
+
+    deadline = time.monotonic() + seconds
+    while not done() and time.monotonic() < deadline:
+        QApplication.processEvents()
+        time.sleep(0.02)
+
+
+def test_trim_needs_a_scan_a_matched_video_and_the_file(w: "ui.Window", tmp_path: Path) -> None:
+    from vaquero.engine import ScanResult
+
+    video, gone = touch(tmp_path / "b.mov"), tmp_path / "gone.mov"
+
+    w.trim(video)
+    assert "Trim needs a scan first" in w.status.text()
+
+    w.scan_matcher = object()  # type: ignore[assignment]
+    w.trim(video)
+    assert "Trim works on this scan's matched videos at the current threshold" in w.status.text()
+
+    w.results = [ScanResult(gone, "video", 0.7, 1, 3)]
+    w.trim(gone)
+    wait_until(lambda: not w.busy and "Failed" in w.status.text())
+    assert "no longer there" in w.status.text()
+    assert w.trimming == Path()  # a failed trim leaves the way open for the next
+
+
+def test_trim_waits_for_a_scan_still_checking_its_folders_and_for_a_trim_not_yet_reported(
+    w: "ui.Window", tmp_path: Path
+) -> None:
+    from vaquero.engine import ScanResult
+
+    video = touch(tmp_path / "b.mov")
+    w.scan_matcher = object()  # type: ignore[assignment]
+    w.results = [ScanResult(video, "video", 0.7, 1, 3)]
+
+    w.pending_check = object()  # Scan clicked, its folder check not back yet
+    w.trim(video)
+    assert not w.busy and "Trim after" in w.status.text()
+
+    w.pending_check, w.trimming = None, tmp_path / "a.mov"  # a trim ended, its result still queued
+    w.trim(video)
+    assert not w.busy and "Trim after" in w.status.text()
+
+
+def test_a_trim_runs_on_its_thread_and_reports_the_new_video(
+    w: "ui.Window", tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+    import time
+
+    import cv2
+    import numpy as np
+
+    from vaquero import trim
+
+    video = tmp_path / "clip.mp4"
+    out = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"mp4v"), 12, (64, 64))
+    for i in range(36):
+        out.write(np.full((64, 64, 3), 220 if 12 <= i < 24 else 20, np.uint8))
+    out.release()
+    monkeypatch.setattr(trim, "_matches", lambda _m, frame, _t: frame.mean() > 100)
+    w.scan_matcher, w.scan_person = object(), "Anna"  # type: ignore[assignment]
+    from vaquero.engine import ScanResult
+
+    w.results = [ScanResult(video, "video", 0.7, 1, 3)]
+
+    with caplog.at_level(logging.INFO, logger=ui.log.name):
+        w.trim(video)
+        assert w.busy and w.task == "a trim"
+        deadline = time.monotonic() + 30
+        # the job ends before its queued finished signal reaches the window
+        while (w.busy or "trimmed" not in w.status.text()) and time.monotonic() < deadline:
+            QApplication.processEvents()
+            time.sleep(0.02)
+
+    assert not w.busy
+    assert (tmp_path / "clip.Anna.mp4").is_file()
+    assert any(m.startswith("trim done: clip.mp4 · 1 stretch") for m in caplog.messages)
+    assert "trimmed clip.mp4" in w.status.text()

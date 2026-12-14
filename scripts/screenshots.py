@@ -1,6 +1,7 @@
 """Renders the screenshots into docs/screenshots from the real window at 2x, fed with sample data: stills as
-PNG (results, the log's right-click menu, help, settings, the Undo confirmation), and the runs that show progress
-(first launch, a scan, a scan through to a copy) as animated WebP. The menu bar ones come from the real menu bar:
+PNG (results, the log's right-click menu with and without Trim, a finished trim, help, settings and its Trim section,
+the Undo confirmation), and the runs that show progress (first launch, a scan, a scan through to a copy, a trim) as
+animated WebP. The menu bar ones come from the real menu bar:
 scripts/menubar_screenshots.py.
 
 Settings go to a throwaway file and no log file is written, so the saved folders of whoever runs this are
@@ -21,7 +22,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter
 from PySide6.QtCore import QBuffer, QIODevice, QPoint, QSettings, QTimer
-from PySide6.QtWidgets import QApplication, QDialog
+from PySide6.QtWidgets import QApplication, QDialog, QGroupBox
 
 from vaquero import app as ui
 from vaquero import remote
@@ -48,6 +49,7 @@ REF_PHOTOS = [  # name, similarity to the other reference photos
     ("alex-zoo.jpg", 0.697),
 ]
 REFS_KEPT = len(REF_PHOTOS)
+VIDEO = next(name for name, _, _ in SAMPLE if name.endswith(".MOV"))
 
 
 def sandbox(tmp: Path) -> None:
@@ -102,17 +104,16 @@ def popup(menu_image: Image.Image) -> tuple[Image.Image, Image.Image]:
     return panel, shadow.filter(ImageFilter.GaussianBlur(18))
 
 
-def log_menu_shot(w: ui.Window, name: str) -> None:
-    """The window with the log's right-click menu open on a match, as the app draws it."""
-    first = SAMPLE[0][0]
-    cursor = w.log_view.document().find(first)
+def log_menu_shot(w: ui.Window, name: str, match: str = SAMPLE[0][0], active: str = "Open") -> None:
+    """The window with the log's right-click menu open on a match, the pointer on active, as the app draws it."""
+    cursor = w.log_view.document().find(match)
     rect = w.log_view.cursorRect(cursor)
     at = QPoint(rect.left() - 40, rect.center().y())
     menu = w.log_view.link_menu(at)
     menu.adjustSize()
     for action in menu.actions():  # macOS never underlines a menu's keyboard hints; the offscreen renderer does
         action.setText(action.text().replace("&", ""))
-    menu.setActiveAction(menu.actions()[0])  # the pointer on Open
+    menu.setActiveAction(next(a for a in menu.actions() if a.text() == active))
     QApplication.processEvents()
     scale = 2  # QT_SCALE_FACTOR
     shot = pil(w.grab(), "RGBA")
@@ -256,6 +257,34 @@ def animate(w: ui.Window) -> None:
     rec.save("scan-and-copy.webp")
 
 
+def trim_run(w: ui.Window) -> None:
+    """A trim of the sample video, from its first progress to its done line."""
+    video = SOURCE / VIDEO
+    trimmed = video.with_name(f"{video.stem}.{REFS.name}.mp4")
+    w.scan_person = REFS.name
+    w.progress_line = None
+    w.resize(w.width(), 1180)
+    ui.section("Trim")
+    ui.log.info("trimming %s to %s, threshold %.2f", video.name, REFS.name, w.threshold.value(),
+                extra={"link": video, "link_text": video.name})
+    ui.log.info("HEVC, standard search, margin none, saved in %s", video.parent,
+                extra={"link": video.parent, "link_text": str(video.parent)})
+    QApplication.processEvents()
+    w.trimming = video
+    w._set_busy(True)
+    rec = Recorder(w)
+    for step in range(31):
+        w.job_started = time.monotonic() - step * 4
+        w._on_trim_progress(step * 1000 // 30, 1000)
+        w.log_view.verticalScrollBar().setValue(w.log_view.verticalScrollBar().maximum())
+        rec.snap(120)
+    w._on_trim_finished((trimmed, [(4.2, 11.8), (19.0, 26.4), (41.5, 52.3)]), False)
+    w.log_view.verticalScrollBar().setValue(w.log_view.verticalScrollBar().maximum())
+    rec.snap()
+    rec.save("trimming.webp")
+    grab(QApplication.instance(), w, "trim-done.png")
+
+
 def main() -> None:
     ui.log.setLevel(logging.INFO)
     os.environ["QT_SCALE_FACTOR"] = "2"  # Retina pixels; offscreen renders at 1x otherwise
@@ -285,6 +314,8 @@ def main() -> None:
         w.log_view.verticalScrollBar().setValue(0)
         grab(qa, w, "results.png")
         log_menu_shot(w, "log-menu.png")
+        log_menu_shot(w, "trim-menu.png", VIDEO, "Trim to Person")
+        trim_run(w)
 
         w.resize(w.width(), w.sizeHint().height())
         animate(w)
@@ -304,7 +335,13 @@ def main() -> None:
         settings.access.full_disk_access = lambda: False
         settings.remote.running_bundle = lambda: Path("/Applications/Vaquero.app")
         settings.macos.login_item_status = lambda: settings.macos.LOGIN_OFF
-        QTimer.singleShot(300, lambda: dialog_shot("settings.png"))
+        def settings_shots() -> None:
+            dialog = next(x for x in qa.topLevelWidgets() if isinstance(x, QDialog) and x.isVisible())
+            trim_box = next(b for b in dialog.findChildren(QGroupBox) if b.title() == "Trim")
+            grab(qa, trim_box, "settings-trim.png")
+            dialog_shot("settings.png")
+
+        QTimer.singleShot(300, settings_shots)
         w.show_settings()
         w.job = None
 

@@ -31,6 +31,9 @@ def _libraries() -> None:
     ok, encoded = cv2.imencode(".png", np.zeros((4, 4, 3), np.uint8))
     check("OpenCV encodes and decodes", ok and cv2.imdecode(encoded, cv2.IMREAD_COLOR) is not None)
     check("HEIF support", bool(pi_heif.libheif_version()))
+    import AVFoundation as AVF  # noqa: N814 (framework module)
+
+    check("HEVC export for Trim", AVF.AVAssetExportPresetHEVCHighestQuality in AVF.AVAssetExportSession.allExportPresets())
 
 
 def run() -> NoReturn:

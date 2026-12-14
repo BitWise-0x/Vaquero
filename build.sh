@@ -50,7 +50,7 @@ uv run pyinstaller --noconfirm --windowed --name Vaquero \
 plist=dist/Vaquero.app/Contents/Info.plist
 plutil -replace CFBundleShortVersionString -string "$version" "$plist"
 plutil -replace CFBundleVersion -string "$version" "$plist"
-plutil -replace LSMinimumSystemVersion -string "14.0" "$plist"
+plutil -replace LSMinimumSystemVersion -string "14.4" "$plist"
 # the reasons macOS shows when asking for access to these places
 access="Vaquero reads photos and videos there to find the person you picked, and copies or moves the matches."
 for key in NSRemovableVolumesUsageDescription NSNetworkVolumesUsageDescription NSDocumentsFolderUsageDescription \
@@ -93,7 +93,9 @@ hdiutil create -quiet -volname "Vaquero $version" -srcfolder dist/dmg -fs HFS+ -
 mkdir -p "$mnt"
 hdiutil attach "$rw" -nobrowse -mountpoint "$mnt" -quiet
 SetFile -a C "$mnt"
-hdiutil detach "$mnt" -quiet
+# a fresh volume can be held busy for a moment after mounting; once the flag is written a forced detach loses nothing
+sync
+hdiutil detach "$mnt" -quiet || { sleep 3; hdiutil detach "$mnt" -quiet; } || hdiutil detach "$mnt" -force -quiet
 hdiutil convert "$rw" -quiet -format UDZO -o "$dmg"
 codesign --force --timestamp --sign "$identity" "$dmg"
 notarize "$dmg"

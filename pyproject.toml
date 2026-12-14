@@ -10,6 +10,8 @@ dependencies = [
     "onnxruntime>=1.19",
     "opencv-python-headless>=4.10",
     "pi-heif>=1.4",
+    "pyobjc-framework-avfoundation>=13.1",
+    "pyobjc-framework-coremedia>=13.1",
     "pyside6-essentials>=6.7",
 ]
 

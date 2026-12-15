@@ -266,7 +266,7 @@ def test_scan_worker_writes_the_report(photos, tmp_path: Path, monkeypatch: pyte
 
     results, cancelled, kept = done[0]
     assert (len(results), cancelled, kept) == (2, False, 4)
-    rows = list(csv.DictReader(report.open()))
+    rows = sorted(csv.DictReader(report.open()), key=lambda r: r["path"])  # rows come in the order files finish
     assert [(r["result"], r["file"], r["faces"], r["ref_agree"], r["threshold"]) for r in rows] == [
         ("no match", "2024/sam.jpg", "1", "0/4", "0.35"),
         ("match", "alex.jpg", "1", "4/4", "0.35"),

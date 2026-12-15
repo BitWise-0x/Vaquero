@@ -192,23 +192,23 @@ def test_one_file_failing_in_the_model_does_not_end_the_scan(tmp_path: Path) -> 
 
     results = list(scan(_StubMatcher(), files))  # type: ignore[arg-type]
 
-    assert [r.path.name for r in results] == ["a.png", "c.png"]
+    assert sorted(r.path.name for r in results) == ["a.png", "c.png"]
 
 
 def test_a_vanished_scan_folder_stops_the_scan_with_the_results_so_far(tmp_path: Path) -> None:
     from vaquero.engine import SourceGone, scan
 
     folder = tmp_path / "share"
-    files = [_image(folder / f"{n}.png", 10) for n in "ab"] + [folder / "c.png", folder / "d.png"]
+    files = [_image(folder / f"{n:02}.png", 10) for n in range(40)]
     got = []
 
     with pytest.raises(SourceGone, match="no longer available"):
-        for r in scan(_StubMatcher(), files, gone=lambda: not (folder / "a.png").exists()):  # type: ignore[arg-type]
+        for r in scan(_StubMatcher(), files, gone=lambda: not folder.exists()):  # type: ignore[arg-type]
             got.append(r.path.name)
             if len(got) == 2:
                 shutil.rmtree(folder)
 
-    assert got == ["a.png", "b.png"]
+    assert 2 <= len(got) < len(files)
 
 
 def test_a_destination_too_small_stops_before_the_first_file(tmp_path: Path, volume: Path) -> None:

@@ -179,7 +179,7 @@ def test_best_score_takes_the_closest_face_and_counts_agreeing_references(photos
     assert none_agree == 0
 
 
-def test_scan_keeps_file_order_and_skips_unreadable_files(photos, tmp_path: Path) -> None:
+def test_scan_reports_every_file_and_skips_unreadable_files(photos, tmp_path: Path) -> None:
     refs, src = tmp_path / "refs", tmp_path / "src"
     for i in range(4):
         photos(refs, f"alex{i}.jpg", [(900.0, "alex")])
@@ -191,7 +191,7 @@ def test_scan_keeps_file_order_and_skips_unreadable_files(photos, tmp_path: Path
     m.load_references(refs)
 
     results = list(scan(m, list_media(src, include_videos=False)))
-    assert [r.path.name for r in results] == sorted(names + ["broken.jpg"])
+    assert sorted(r.path.name for r in results) == sorted(names + ["broken.jpg"])
     broken = next(r for r in results if r.path.name == "broken.jpg")
     assert (broken.faces, broken.score) == (0, 0.0)
     matched = {r.path.name for r in results if r.score >= 0.35}

@@ -8,15 +8,14 @@ import fcntl
 import filecmp
 import logging
 import os
+import queue
 import shutil
-from collections import deque
+import threading
 from collections.abc import Callable, Iterator
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, Future, wait
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
-from functools import partial
-from itertools import islice
 from pathlib import Path
 from typing import NamedTuple
 
@@ -39,9 +38,11 @@ DET_PREFIXES = ("det_", "scrfd")
 REC_PREFIXES = ("w600k", "glintr")
 DEFAULT_VIDEO_FRAMES = 10
 DECODE_WORKERS = 4
+# large videos on a network share: more parallel streams than this thrash the disks behind it
+VIDEO_WORKERS = 2
 # two model runs in flight keep Core ML busy while the other thread aligns and scores
 MODEL_WORKERS = 2
-PREFETCH_DEPTH = 8  # files decoded or scored ahead of the one being reported
+POLL_SECONDS = 0.25  # how often a scan waiting on slow files checks for cancel
 # a reference photo whose chosen face sits this far from the average of the other references is someone else
 REF_OUTLIER_SIM = 0.25
 # two people this close in how often they appear across the references leave the choice in doubt
@@ -395,6 +396,47 @@ def list_media(
     return sorted(found)
 
 
+class _DaemonPool:
+    """A thread pool whose workers do not hold up quitting: a decode stuck on a share that stopped answering is
+    abandoned with the process, where ThreadPoolExecutor's workers are joined at exit."""
+
+    def __init__(self, workers: int) -> None:
+        self._work: queue.SimpleQueue[tuple[Future, Callable[[], object]] | None] = queue.SimpleQueue()
+        self._workers = workers
+        for _ in range(workers):
+            threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self) -> None:
+        while (item := self._work.get()) is not None:
+            fut, fn = item
+            if not fut.set_running_or_notify_cancel():
+                continue
+            try:
+                fut.set_result(fn())
+            except BaseException as e:  # handed to the waiting scan, which logs it
+                fut.set_exception(e)
+
+    def submit(self, fn: Callable[..., object], *args: object) -> Future:
+        fut: Future = Future()
+        self._work.put((fut, lambda: fn(*args)))
+        return fut
+
+    def shutdown(self) -> None:
+        """Cancel queued work and let the workers end once their current call returns."""
+        drained: list[tuple[Future, Callable[[], object]]] = []
+        while True:
+            try:
+                item = self._work.get_nowait()
+            except queue.Empty:
+                break
+            if item is not None:
+                drained.append(item)
+        for fut, _ in drained:
+            fut.cancel()
+        for _ in range(self._workers):
+            self._work.put(None)
+
+
 class SourceGone(RuntimeError):
     """The folder being scanned disappeared mid-scan; the results so far stand."""
 
@@ -406,46 +448,54 @@ def scan(
     video_samples: int = DEFAULT_VIDEO_FRAMES,
     gone: Callable[[], bool] = lambda: False,
 ) -> Iterator[ScanResult]:
-    """Score each file, in order. Files decode on one thread pool and go through the model on another, both
-    working ahead of the file being reported, so reading, decoding and the model overlap.
+    """Score each file, in the order files finish: a long video does not hold back the files behind it. Images and
+    videos each have a pool of their own that reads, decodes and scores ahead of the results, with at most
+    MODEL_WORKERS files in the model at once, so reading, decoding and the model overlap.
 
     A file that fails is logged and skipped. When one fails and gone() says the folder itself has disappeared (a
     drive or share disconnected), raises SourceGone instead of failing every remaining file."""
-    queue = iter(paths)
-    load = partial(_load_frames, video_samples=video_samples)
+    model = threading.Semaphore(MODEL_WORKERS)
 
-    def score(frames: Future[list[np.ndarray]]) -> tuple[float, int, int]:
-        return matcher.best_score(iter(frames.result()))
+    def score(path: Path) -> tuple[float, int, int]:
+        frames = _load_frames(path, video_samples)
+        with model:
+            return matcher.best_score(iter(frames))
 
-    with ThreadPoolExecutor(DECODE_WORKERS) as decode, ThreadPoolExecutor(MODEL_WORKERS) as model:
+    images, videos = _DaemonPool(DECODE_WORKERS), _DaemonPool(VIDEO_WORKERS)
+    # (pool, files left, how many ahead): a lane runs one file past its workers so none waits for the next
+    lanes = [
+        (images, iter([p for p in paths if p.suffix.lower() not in VIDEO_EXTS]), DECODE_WORKERS + 1),
+        (videos, iter([p for p in paths if p.suffix.lower() in VIDEO_EXTS]), VIDEO_WORKERS + 1),
+    ]
+    pending: dict[Future[tuple[float, int, int]], tuple[Path, int]] = {}
 
-        def submit(path: Path) -> None:
-            pending.append((path, model.submit(score, decode.submit(load, path))))
+    def fill() -> None:
+        for i, (pool, queue, depth) in enumerate(lanes):
+            while sum(lane == i for _, lane in pending.values()) < depth and (path := next(queue, None)):
+                pending[pool.submit(score, path)] = (path, i)
 
-        pending: deque[tuple[Path, Future[tuple[float, int, int]]]] = deque()
-        for path in islice(queue, PREFETCH_DEPTH):
-            submit(path)
-        while pending:
-            path, fut = pending.popleft()
-            if cancelled():
-                # drop queued work; the pools finish only what is already running
-                decode.shutdown(wait=False, cancel_futures=True)
-                model.shutdown(wait=False, cancel_futures=True)
-                return
-            nxt = next(queue, None)
-            if nxt is not None:
-                submit(nxt)
-            kind = "video" if path.suffix.lower() in VIDEO_EXTS else "image"
-            try:
-                best, n, agree = fut.result()
-            except Exception as e:  # one unreadable or undecodable file must not end the scan
-                log.error("failed on %s: %s", path.name, e, extra={"link": path, "link_text": path.name})
-                if gone():
-                    decode.shutdown(wait=False, cancel_futures=True)
-                    model.shutdown(wait=False, cancel_futures=True)
-                    raise SourceGone(f"{path.parent} is no longer available") from e
-                continue
-            yield ScanResult(path=path, kind=kind, score=best, faces=n, agree=agree)
+    try:
+        fill()
+        while pending and not cancelled():
+            done, _ = wait(pending, timeout=POLL_SECONDS, return_when=FIRST_COMPLETED)
+            for fut in sorted(done, key=lambda f: pending[f][0]):
+                path, _ = pending.pop(fut)
+                kind = "video" if path.suffix.lower() in VIDEO_EXTS else "image"
+                try:
+                    best, n, agree = fut.result()
+                except Exception as e:  # one unreadable or undecodable file must not end the scan
+                    log.error("failed on %s: %s", path.name, e, extra={"link": path, "link_text": path.name})
+                    if gone():
+                        raise SourceGone(f"{path.parent} is no longer available") from e
+                    continue
+                yield ScanResult(path=path, kind=kind, score=best, faces=n, agree=agree)
+                if cancelled():
+                    return
+            fill()
+    finally:
+        # drop queued work without waiting: a video mid-decode on a slow share finishes in the background
+        for pool in (images, videos):
+            pool.shutdown()
 
 
 def _load_frames(path: Path, video_samples: int) -> list[np.ndarray]:

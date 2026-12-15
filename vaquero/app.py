@@ -17,6 +17,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
@@ -648,15 +649,17 @@ class ScanWorker(Job):
                 results_iter = scan(
                     matcher, paths, lambda: self._cancel, video_samples=self.frames, gone=lambda: not self.folder.is_dir()
                 )
-                for r in results_iter:
-                    results.append(r)
-                    w.writerow(
-                        [
-                            verdict(r, self.threshold), f"{r.score:.3f}", r.path.relative_to(self.folder), r.kind, r.faces,
-                            f"{r.agree}/{self.ref_count}", f"{self.threshold:.2f}", r.path,
-                        ]
-                    )
-                    self.progress.emit(len(results), total, r.score)
+                # closed on any way out, so a failed report write stops the scan's workers too
+                with closing(results_iter):
+                    for r in results_iter:
+                        results.append(r)
+                        w.writerow(
+                            [
+                                verdict(r, self.threshold), f"{r.score:.3f}", r.path.relative_to(self.folder), r.kind, r.faces,
+                                f"{r.agree}/{self.ref_count}", f"{self.threshold:.2f}", r.path,
+                            ]
+                        )
+                        self.progress.emit(len(results), total, r.score)
             if self._cancel:
                 log.warning("scan cancelled after %d of %d files", len(results), total)
             self._emit_end(self.finished, results, self._cancel, self.ref_count, "")

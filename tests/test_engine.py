@@ -2,11 +2,15 @@ import csv
 import os
 import shutil
 import subprocess
+import sys
+import threading
+import time
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from vaquero import engine
 from vaquero.engine import (
     Conflict,
     Transfer,
@@ -192,3 +196,112 @@ def test_similarity_transform_recovers_rotation_scale_and_shift() -> None:
     m = similarity_transform(src, dst)
     assert np.allclose(m[:, :2], rot, atol=1e-4)
     assert np.allclose(m[:, 2], t, atol=1e-3)
+
+
+class FakeMatcher:
+    def best_score(self, frames) -> tuple[float, int, int]:
+        return (1.0, len(list(frames)), 0)
+
+
+def slow_loader(slow: set[str], release: threading.Event, failing: set[str] = frozenset()):
+    def load(path: Path, video_samples: int) -> list[np.ndarray]:
+        if path.name in failing:
+            raise OSError("unreadable")
+        if path.name in slow:
+            release.wait(5)
+        return [np.zeros((2, 2, 3), np.uint8)]
+
+    return load
+
+
+def test_scan_reports_files_past_a_slow_video(monkeypatch: pytest.MonkeyPatch) -> None:
+    release = threading.Event()
+    monkeypatch.setattr(engine, "_load_frames", slow_loader({"a.mov"}, release))
+    paths = [Path("a.mov"), *(Path(f"{i}.jpg") for i in range(20))]
+    seen = []
+    for r in engine.scan(FakeMatcher(), paths):
+        seen.append(r.path.name)
+        if len(seen) == 20:
+            release.set()
+    assert seen[-1] == "a.mov"
+    assert sorted(seen) == sorted(p.name for p in paths)
+
+
+def test_scan_cancel_does_not_wait_for_a_slow_video(monkeypatch: pytest.MonkeyPatch) -> None:
+    release = threading.Event()
+    monkeypatch.setattr(engine, "_load_frames", slow_loader({"a.mov", "b.mov"}, release))
+    stop = threading.Event()
+    start = time.monotonic()
+    results = []
+    for r in engine.scan(FakeMatcher(), [Path("a.mov"), Path("b.mov"), Path("c.jpg")], stop.is_set):
+        results.append(r.path.name)
+        stop.set()
+    release.set()
+    assert results == ["c.jpg"]
+    assert time.monotonic() - start < 2
+
+
+def test_scan_skips_a_failed_file_and_raises_when_the_folder_is_gone(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(engine, "_load_frames", slow_loader(set(), threading.Event(), {"bad.jpg"}))
+    paths = [Path("bad.jpg"), Path("good.jpg")]
+    assert [r.path.name for r in engine.scan(FakeMatcher(), paths)] == ["good.jpg"]
+    with pytest.raises(engine.SourceGone):
+        list(engine.scan(FakeMatcher(), paths, gone=lambda: True))
+
+
+def test_scan_keeps_at_most_model_workers_in_the_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    lock, busy, peak = threading.Lock(), [0], [0]
+
+    class Counting(FakeMatcher):
+        def best_score(self, frames):
+            with lock:
+                busy[0] += 1
+                peak[0] = max(peak[0], busy[0])
+            time.sleep(0.02)
+            with lock:
+                busy[0] -= 1
+            return super().best_score(frames)
+
+    monkeypatch.setattr(engine, "_load_frames", slow_loader(set(), threading.Event()))
+    paths = [Path(f"{i}.jpg") for i in range(12)] + [Path(f"{i}.mp4") for i in range(4)]
+    assert len(list(engine.scan(Counting(), paths))) == 16
+    assert peak[0] <= engine.MODEL_WORKERS
+
+
+def test_scan_closed_early_releases_its_workers(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(engine, "_load_frames", slow_loader(set(), threading.Event()))
+    before = set(threading.enumerate())
+    results = engine.scan(FakeMatcher(), [Path(f"{i}.jpg") for i in range(30)])
+    next(results)
+    results.close()
+    deadline = time.monotonic() + 5
+    while any(t.is_alive() for t in set(threading.enumerate()) - before) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not [t for t in set(threading.enumerate()) - before if t.is_alive()]
+
+
+def test_a_stuck_decode_does_not_hold_up_quitting() -> None:
+    code = """
+import threading, time
+from pathlib import Path
+from vaquero import engine
+
+class M:
+    def best_score(self, frames):
+        return (1.0, 0, 0)
+
+started = threading.Event()
+
+def stuck(path, video_samples):
+    started.set()
+    time.sleep(30)
+    return []
+
+engine._load_frames = stuck
+list(engine.scan(M(), [Path("a.mov")], cancelled=started.is_set))
+print("returned", flush=True)
+"""
+    start = time.monotonic()
+    done = subprocess.run([sys.executable, "-c", code], check=True, timeout=20, capture_output=True, text=True)
+    assert done.stdout.strip() == "returned"  # the decode was in flight when the scan was cancelled
+    assert time.monotonic() - start < 10

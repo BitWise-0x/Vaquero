@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.34.2 (2026-12-15)
+
+### Bug Fixes
+
+- Say why a Round up, scan or trim did not start or stopped, in a dialog and the status line
+  ([`edc8b62`](https://github.com/BitWise-0x/Vaquero/commit/edc8b6233fe47bc1a13c35f2524a3eadb42fe23a))
+
+
 ## v0.34.1 (2026-12-15)
 
 ### Bug Fixes

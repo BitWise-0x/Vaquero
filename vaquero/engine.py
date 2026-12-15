@@ -11,6 +11,7 @@ import os
 import queue
 import shutil
 import threading
+import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, wait
 from dataclasses import dataclass
@@ -25,7 +26,7 @@ import onnxruntime as ort
 import pi_heif
 
 from vaquero import macos
-from vaquero.logs import missing_volume
+from vaquero.logs import duration, missing_volume, rate
 
 log = logging.getLogger("vaquero")
 # CoreML partition warnings on every session are noise for users
@@ -590,6 +591,7 @@ def _sync(fh: object) -> None:
 class Placed(NamedTuple):
     kept_source: bool  # a Move whose source could not be removed after its copy: a copy in effect
     trashed: str  # where the file it replaced went in the Trash, "" when it replaced nothing or had no Trash
+    renamed: bool = False  # a Move within one volume: no bytes were copied
 
 
 class CannotTrash(OSError):
@@ -616,7 +618,7 @@ def _place(src: Path, dst: Path, mode: Transfer) -> Placed:
     if mode is Transfer.MOVE and src.stat().st_dev == dst.parent.stat().st_dev:
         trashed = _make_room(dst)
         os.replace(src, dst)
-        return Placed(False, trashed)
+        return Placed(False, trashed, renamed=True)
     tmp = dst.with_name(f".{dst.name}.vaquero-part")
     try:
         shutil.copy2(src, tmp)
@@ -666,7 +668,9 @@ def _check_space(paths: list[Path], dest: Path, mode: Transfer) -> None:
 
 
 def _size(n: int) -> str:
-    return f"{n / 1e9:.1f} GB" if n >= 1e9 else f"{n / 1e6:.0f} MB"
+    if n >= 1e9:
+        return f"{n / 1e9:.1f} GB"
+    return f"{n / 1e6:.0f} MB" if n >= 1e6 else f"{n / 1e3:.0f} KB"
 
 
 def transfer_matches(
@@ -699,6 +703,7 @@ def transfer_matches(
     verb = "moved" if mode is Transfer.MOVE else "copied"
     run = run or new_run_id()
     done = failed = skipped = replaced = kept = already = 0
+    sent, started = 0, time.monotonic()  # bytes written to dest, for the summary's pace
     placed: set[str] = set()  # names written by this batch, casefolded as APFS and HFS+ compare them
     with journal.open("a", newline="") as fh:
         w = csv.writer(fh)
@@ -714,6 +719,7 @@ def transfer_matches(
         for i, src in enumerate(paths, 1):
             if cancelled():
                 log.warning("%s cancelled after %d of %d files", mode.value, i - 1, len(paths))
+                _log_pace(verb, sent, started)
                 return TransferCounts(done, failed, skipped, replaced, kept, already)
             progress(i - 1, len(paths))
             dst, action = dest / src.name, verb
@@ -750,6 +756,7 @@ def transfer_matches(
                 else:
                     dst, action = _free_name(dst), f"{verb}, renamed"
             no_trash = False
+            began = time.monotonic()
             try:
                 try:
                     result = _place(src, dst, mode)
@@ -775,8 +782,14 @@ def transfer_matches(
                         else f"{dest} cannot take more files: {os.strerror(e.errno or 0)}"
                     )
                     log.error("%s stopped after %d of %d files: %s", mode.value, i, len(paths), reason)
+                    _log_pace(verb, sent, started)
                     raise TransferStopped(reason, TransferCounts(done, failed, skipped, replaced, kept, already)) from e
                 continue
+            took, size = time.monotonic() - began, _file_size(dst)
+            pace = f" · {_size(size)}"
+            if not result.renamed:
+                sent += size
+                pace += f" in {duration(took)}, {rate(size, took)}" if took >= 1 else ""
             placed.add(dst.name.casefold())
             on_file(src, _outcome(action, result, dst, no_trash))
             record([str(src), str(dst), action, run, result.trashed])
@@ -786,14 +799,29 @@ def transfer_matches(
                 on_moved(src)
             link = {"link": dst, "link_text": dst.name}
             if action.endswith("renamed"):
-                log.info("%s %s, name taken, kept both as %s", verb, src.name, dst.name, extra=link)
+                log.info("%s %s, name taken, kept both as %s%s", verb, src.name, dst.name, pace, extra=link)
             elif result.trashed:
-                log.info("%s %s, the file it replaced is in the Trash", verb, dst.name, extra=link)
+                log.info("%s %s, the file it replaced is in the Trash%s", verb, dst.name, pace, extra=link)
             else:
                 # the window shows the progress bar for these; the log file keeps each one
-                log.info("%s %s", verb, dst.name, extra={**link, "file_only": True})
+                log.info("%s %s%s", verb, dst.name, pace, extra={**link, "file_only": True})
+    _log_pace(verb, sent, started)
     progress(len(paths), len(paths))
     return TransferCounts(done, failed, skipped, replaced, kept, already)
+
+
+def _file_size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
+def _log_pace(verb: str, sent: int, started: float) -> None:
+    """How much a transfer wrote and how fast, once it ends; a move that only renamed files wrote nothing to report."""
+    if sent:
+        took = time.monotonic() - started
+        log.info("%s %s in %s, %s", verb, _size(sent), duration(took), rate(sent, took))
 
 
 def _outcome(action: str, result: Placed, dst: Path, no_trash: bool) -> Outcome:

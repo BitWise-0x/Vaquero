@@ -149,3 +149,18 @@ def shorten(text: str, limit: int = 44) -> str:
         return text
     cut = text[: limit - 1].rsplit(" ", 1)[0].rstrip(",;:·")
     return f"{cut}…"
+
+
+def duration(seconds: float) -> str:
+    """ "38 s", "6 min 56 s" or "1 h 4 min", for how long a step took."""
+    s = round(seconds)
+    if s < 60:
+        return f"{s} s"
+    if s < 3600:
+        return f"{s // 60} min {s % 60} s"
+    return f"{s // 3600} h {s % 3600 // 60} min"
+
+
+def rate(size: int, seconds: float) -> str:
+    """ "104 MB/s" for size bytes read or written in seconds."""
+    return f"{size / max(seconds, 0.001) / 1e6:.0f} MB/s"

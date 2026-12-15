@@ -107,3 +107,8 @@ def test_uncaught_exceptions_reach_the_app_log_with_a_traceback(hooked: Path) ->
     assert "CRITICAL unexpected error: Something went wrong: boom in a slot" in text
     assert "Traceback" in text and "ZeroDivisionError" in text
     assert (hooked / "vaquero-crash.log").exists()
+
+
+def test_durations_read_in_seconds_minutes_or_hours() -> None:
+    assert [logs.duration(s) for s in (0.4, 38, 416, 3840)] == ["0 s", "38 s", "6 min 56 s", "1 h 4 min"]
+    assert logs.rate(104_000_000, 1.0) == "104 MB/s"

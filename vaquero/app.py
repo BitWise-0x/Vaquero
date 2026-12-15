@@ -95,7 +95,7 @@ from PySide6.QtWidgets import (
 )
 
 from vaquero import __version__, access, logs, macos, remote, theme
-from vaquero.logs import FileFormatter, shorten
+from vaquero.logs import FileFormatter, duration, shorten
 from vaquero.menubar import StatusItem
 from vaquero.settings import (
     AUTO_UPDATE_KEY,
@@ -137,6 +137,7 @@ DEFAULT_THRESHOLD = 0.35
 # matches below this are lookalike territory: logged as "review" so they get a look before Round up
 REVIEW_BELOW = 0.45
 CLOSE_WAIT_MS = 30_000
+SCAN_NOTE_EVERY = 30  # seconds between the scan's progress lines in the log file
 
 
 def verdict(r: ScanResult, threshold: float) -> str:
@@ -728,6 +729,7 @@ class ScanWorker(Job):
             section("Scanning")
             log.info("%d files in %s", total, self.folder, extra={"link": self.folder, "link_text": str(self.folder)})
             results = self.results
+            started = noted = time.monotonic()
             with self.report.open("w", newline="") as fh:
                 w = csv.writer(fh)
                 w.writerow(["result", "score", "file", "kind", "faces", "ref_agree", "threshold", "path"])
@@ -745,6 +747,15 @@ class ScanWorker(Job):
                             ]
                         )
                         self.progress.emit(len(results), total, r, self.ref_count)
+                        if (now := time.monotonic()) - noted >= SCAN_NOTE_EVERY and len(results) < total:
+                            noted = now
+                            log.info(
+                                "scanned %d of %d files, %.1f a second%s", len(results), total,
+                                len(results) / (now - started), time_left(now - started, len(results), total),
+                                extra={"file_only": True},
+                            )
+            took = time.monotonic() - started
+            log.info("scanned %d files in %s, %.1f a second", len(results), duration(took), len(results) / max(took, 0.001))
             if self._cancel:
                 log.warning("scan cancelled after %d of %d files", len(results), total)
             self._emit_end(self.finished, results, self._cancel, self.ref_count, "")
@@ -844,6 +855,7 @@ class TrimWorker(Job):
     def run(self) -> None:
         trimmed = empty = failed = 0
         n = len(self.videos)
+        started = time.monotonic()
         try:
             for i, video in enumerate(self.videos):
                 if self._cancel:
@@ -854,6 +866,7 @@ class TrimWorker(Job):
                     self._emit_end(self.finished, TrimCounts(trimmed, empty, failed, n, stopped), False)
                     return
                 log.info("trimming %s, %d of %d", video.name, i + 1, n, extra=link)
+                began = time.monotonic()
                 try:
                     result = trim_video(
                         self.matcher, video, self.person, self.threshold,
@@ -866,14 +879,18 @@ class TrimWorker(Job):
                     failed += 1
                     continue
                 if result is None:
-                    log.warning("no frame of %s shows %s, nothing written", video.name, self.person, extra=link)
+                    log.warning(
+                        "no frame of %s shows %s, nothing written (%s)", video.name, self.person,
+                        duration(time.monotonic() - began), extra=link,
+                    )
                     empty += 1
                     continue
                 dst, keep = result
                 length = sum(b - a for a, b in keep)
-                log.info("trimmed to %s, %s · %s", clock(length), plural(len(keep), "stretch"), dst.name,
-                         extra={"link": dst, "link_text": dst.name})
+                log.info("trimmed to %s, %s in %s · %s", clock(length), plural(len(keep), "stretch"),
+                         duration(time.monotonic() - began), dst.name, extra={"link": dst, "link_text": dst.name})
                 trimmed += 1
+            log.info("trim took %s", duration(time.monotonic() - started))
             self._emit_end(self.finished, TrimCounts(trimmed, empty, failed, n), self._cancel)
         except Exception as e:  # surfaced in the UI and log, the worker thread must not die silently
             log.error("trim stopped: %s", logs.describe(e), exc_info=True)

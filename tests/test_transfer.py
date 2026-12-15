@@ -435,3 +435,18 @@ def test_each_file_hears_what_was_done_with_it(tmp_path: Path, monkeypatch: pyte
     again = touch(src / "other.jpg", b"newer")
     transfer_matches([again], dest, tmp_path / "moves.csv", conflict=Conflict.OVERWRITE, on_file=outcomes.__setitem__)
     assert outcomes[again].disposition == "moved, kept both (the existing file could not go to the Trash)"
+
+
+def test_a_copy_logs_each_file_size_and_the_total(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    src = [touch(tmp_path / "src" / f"{n}.jpg", n.encode() * 3000) for n in "ab"]
+    with caplog.at_level(logging.INFO):
+        transfer_matches(src, tmp_path / "dest", tmp_path / "journal.csv", mode=Transfer.COPY)
+    assert "copied a.jpg · 3 KB" in caplog.messages and "copied b.jpg · 3 KB" in caplog.messages
+    assert [m for m in caplog.messages if m.startswith("copied 6 KB in ") and m.endswith(" MB/s")]
+
+
+def test_a_move_within_one_volume_has_no_pace_to_report(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    src = [touch(tmp_path / "src" / "a.jpg", b"a" * 3000)]
+    with caplog.at_level(logging.INFO):
+        transfer_matches(src, tmp_path / "dest", tmp_path / "journal.csv", mode=Transfer.MOVE)
+    assert "moved a.jpg · 3 KB" in caplog.messages and not [m for m in caplog.messages if m.endswith("MB/s")]

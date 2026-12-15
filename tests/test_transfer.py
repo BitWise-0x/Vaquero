@@ -218,12 +218,39 @@ def test_a_destination_too_small_stops_before_the_first_file(
     files = [touch(tmp_path / "src" / f"{n}.jpg", b"\xff" * (2 << 20)) for n in "abc"]
     journal = tmp_path / "moves.csv"
 
-    with caplog.at_level(logging.ERROR), pytest.raises(TransferStopped, match="nothing was moved or copied") as stopped:
+    with caplog.at_level(logging.ERROR), pytest.raises(TransferStopped, match="free and the files need") as stopped:
         transfer_matches(files, volume / "out", journal)
 
     assert stopped.value.counts == TransferCounts(0, 0, 0)
     assert "move not started" in caplog.text and "free and the files need" in caplog.text
     assert all(f.exists() for f in files) and not list((volume / "out").iterdir())
+
+
+def test_a_move_within_one_volume_is_never_refused_for_space(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from vaquero import engine
+
+    files = [touch(tmp_path / "src" / f"{n}.jpg", b"x" * 1024) for n in "abc"]
+    monkeypatch.setattr(engine.shutil, "disk_usage", lambda _p: shutil._ntuple_diskusage(1 << 40, (1 << 40) - (1 << 20), 1 << 20))
+
+    counts = transfer_matches(files, tmp_path / "out", tmp_path / "moves.csv", mode=Transfer.MOVE)
+
+    assert counts.done == 3
+
+
+def test_files_already_in_the_destination_need_no_space(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Running a stopped copy again: what it already copied is not counted against the space left."""
+    from vaquero import engine
+
+    files = [touch(tmp_path / "src" / f"{n}.jpg", b"\xff" * (2 << 20)) for n in "ab"]
+    out = tmp_path / "out"
+    out.mkdir()
+    shutil.copy2(files[0], out / "a.jpg")
+    # 3 MB free on a 20 MB disk keeps 1 MB to spare: room for b alone, not for both
+    monkeypatch.setattr(engine.shutil, "disk_usage", lambda _p: shutil._ntuple_diskusage(20 << 20, 17 << 20, 3 << 20))
+
+    counts = transfer_matches(files, out, tmp_path / "moves.csv", mode=Transfer.COPY)
+
+    assert counts.skipped == 1 and counts.done == 1
 
 
 def test_listing_can_be_cancelled_and_reports_its_count(tmp_path: Path) -> None:

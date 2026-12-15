@@ -15,6 +15,8 @@ description: Pick the folders, scan, check the matches, then copy or move them.
 6. Choose **Copy** or **Move**, then click **Round up**.
 7. Changed your mind? **Edit > Undo** puts the files back.
 
+Round up starts only when the destination can take the files and still keep 1 GB free (a twentieth of a smaller disk); files already there need no space. Trim stops once its disk is down to that spare space. A job that does not start, stops early or fails says why in a dialog, the status line and the log.
+
 ## Trim a video
 
 With **Videos: Trim to the person** on, **Round up** also cuts each matched MOV, MP4 or M4V down to the scenes with the person, as a new video beside it in the destination. [Trim a video](trim.md) covers it in full.

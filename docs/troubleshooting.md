@@ -25,7 +25,7 @@ description: Fixes for the common problems.
 | `Vaquero is already open` | Only one copy runs at a time. Find it in the Dock or the menu bar. |
 | Undo left some files alone | They changed after the copy or move, or their original is gone; each is noted in the log. Undo leaves them so nothing is lost. |
 | `Something went wrong` | The details, with the full error, are in `vaquero.log`. See [Files](files.md). |
-| `Stopped: ... free and the files need ...` | The destination cannot hold the matches. Nothing was moved or copied. Free space or pick another destination. |
-| `Stopped: ... cannot take more files` | The destination is full or read-only. Free space or pick another destination, then click **Round up** again; files already done are not repeated. |
-| `Stopped: ... is no longer available` | The destination drive or share was disconnected. Reconnect it and click **Round up** again. |
+| `Round up not started` (`NOT STARTED: ... free and the files need ...`) | The destination cannot hold the matches and keep 1 GB free (a twentieth of a smaller disk). Nothing was moved or copied. Free space, pick another destination, or Move within the same drive. |
+| `Round up stopped` (`STOPPED: ... cannot take more files`) | The destination is full or read-only. Free space or pick another destination, then click **Round up** again; files already done are not repeated. |
+| `Round up stopped` (`STOPPED: ... is no longer available`) | The destination drive or share was disconnected. Reconnect it and click **Round up** again. |
 | "Still finishing the current file" on close | A long video is mid-read. Close again a moment later. |

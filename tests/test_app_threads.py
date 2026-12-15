@@ -241,7 +241,7 @@ def test_a_folder_check_that_hangs_is_reported_not_waited_on(tmp_path: Path, mon
     monkeypatch.setattr(ui, "folder_problem", stalled)
     monkeypatch.setattr(ui, "PREFLIGHT_TIMEOUT_MS", 200)
     started: list[object] = []
-    w._preflight(lambda *folders: started.append(folders))
+    w._preflight("Scan", lambda *folders: started.append(folders))
     assert not w.scan_btn.isEnabled()
     qa = QApplication.instance()
     QTimer.singleShot(600, qa.quit)

@@ -412,14 +412,96 @@ def test_round_up_trims_nothing_with_trim_off(w: "ui.Window", tmp_path: Path) ->
     assert "trimmed" not in w.status.text()
 
 
-def test_a_round_up_stopped_before_any_file_says_only_why(w: "ui.Window") -> None:
+def _dialogs(w: "ui.Window") -> list[str]:
+    return [f"{b.text()}: {b.informativeText()}" for b in w.findChildren(ui.QMessageBox) if b.isVisible()]
+
+
+def test_a_round_up_that_never_started_says_why_and_no_done_line(
+    w: "ui.Window", caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+
     from vaquero.engine import TransferCounts
 
     w.transfer_mode = Transfer.COPY
-    w._on_transfer_finished(TransferCounts(0, 0), False, "/Out has 1.0 GB free and the files need 9.0 GB; nothing was moved or copied")
+    with caplog.at_level(logging.INFO, logger=ui.log.name):
+        w._on_transfer_finished(TransferCounts(0, 0), False, "/Out has 1.0 GB free and the files need 9.0 GB")
 
-    assert "Stopped: /Out has 1.0 GB free" in w.status.text()
-    assert "copied 0" not in w.status.text()
+    assert "NOT STARTED" in w.status.text() and "/Out has 1.0 GB free" in w.status.text()
+    assert "copied 0" not in w.status.text() and "DONE" not in w.status.text()
+    assert "copy done" not in caplog.text
+    assert _dialogs(w) == ["Round up not started: /Out has 1.0 GB free and the files need 9.0 GB."]
+    assert w.menu_status.startswith("Round up not started: /Out has 1.0 GB free")  # the reason, not "Copied 0 files"
+
+
+def test_a_round_up_stopped_part_way_says_why_and_what_it_did(w: "ui.Window") -> None:
+    from vaquero.engine import TransferCounts
+
+    w.transfer_mode = Transfer.COPY
+    w._on_transfer_finished(TransferCounts(3, 1), False, "/Out is no longer available")
+
+    assert "STOPPED" in w.status.text() and "copied 3" in w.status.text()
+    (dialog,) = _dialogs(w)
+    assert dialog.startswith("Round up stopped: /Out is no longer available.\n\nCopied 3")
+
+
+def test_a_folder_problem_says_which_job_did_not_start(w: "ui.Window", tmp_path: Path) -> None:
+    refs, src = tmp_path / "refs", tmp_path / "src"
+    refs.mkdir()
+    w.refs.setText(str(refs))
+    w.source.setText(str(src))  # missing
+    w.dest.setText(str(tmp_path / "out"))
+    w._preflight("Scan", lambda *folders: pytest.fail("started with a missing folder"))
+    wait_until(lambda: w.pending_check is None)
+
+    assert "NOT STARTED" in w.status.text() and "Folder to scan: not a folder" in w.status.text()
+    assert _dialogs(w) == ["Scan not started: Folder to scan: not a folder."]
+
+
+def test_round_up_with_no_matches_says_why(w: "ui.Window", tmp_path: Path) -> None:
+    from vaquero.engine import ScanResult
+
+    w.execute()
+    assert "Scan first" in w.status.text()
+    w.results = [ScanResult(tmp_path / "a.jpg", "image", 0.1, 1, 1)]
+    w.execute()
+    assert "No matches at threshold" in w.status.text()
+
+
+def test_a_job_the_user_started_that_fails_shows_a_dialog(w: "ui.Window") -> None:
+    w.task = "the face model download"
+    w._on_failed("the server answered 503")
+
+    assert _dialogs(w) == ["Face model download failed: the server answered 503"]
+
+
+def test_a_dialog_shows_a_path_with_markup_as_text(w: "ui.Window") -> None:
+    w.task = "a scan"
+    w._on_failed("<b>/Volumes/x</b> is gone")
+
+    (box,) = [b for b in w.findChildren(ui.QMessageBox) if b.isVisible()]
+    assert box.textFormat() == ui.Qt.TextFormat.PlainText and box.informativeText() == "<b>/Volumes/x</b> is gone"
+
+
+def test_a_quiet_check_that_fails_shows_no_dialog(w: "ui.Window") -> None:
+    w.task = None
+    w._on_failed("offline")
+
+    assert _dialogs(w) == []
+
+
+def test_trim_stops_before_a_video_with_no_room_for_its_trim(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from vaquero import trim
+
+    monkeypatch.setattr(ui, "space_reserve", lambda folder: 1 << 60)
+    job = ui.TrimWorker(object(), [_clip(tmp_path / "a.mp4")], "Anna", 0.35, trim.TrimOptions())  # type: ignore[arg-type]
+    got: list[object] = []
+    job.finished.connect(lambda counts, cancelled: got.append(counts))
+    job.run()
+
+    (counts,) = got
+    assert counts.trimmed == 0 and "kept to spare" in counts.stopped
+    assert not (tmp_path / "a.Anna.mp4").exists()
 
 
 def test_a_video_that_cannot_be_trimmed_does_not_stop_the_rest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -526,6 +526,7 @@ class Transfer(StrEnum):
 
 
 # errors that every later file in the batch would hit too: stop instead of failing them one by one
+SPACE_RESERVE = 1_000_000_000
 FATAL_ERRNOS = frozenset({errno.ENOSPC, errno.EDQUOT, errno.EROFS, errno.ENXIO, errno.ENODEV})
 
 
@@ -638,9 +639,16 @@ def _place(src: Path, dst: Path, mode: Transfer) -> Placed:
     return Placed(False, trashed)
 
 
+def space_reserve(folder: Path) -> int:
+    """Bytes a transfer or trim leaves free on folder's disk: 1 GB, or a twentieth of a small disk."""
+    return min(SPACE_RESERVE, shutil.disk_usage(folder).total // 20)
+
+
 def _check_space(paths: list[Path], dest: Path, mode: Transfer) -> None:
-    """Stop before the first file when the destination cannot hold the files that will be copied onto it (a move
-    within one volume needs no space). Files that cannot be read are left for the transfer to report."""
+    """Stop before the first file when the destination cannot hold the files that will be copied onto it and still
+    keep space_reserve free (a move within one volume needs no space, so is never refused). Files already there
+    (by the quick check: a same-size file that differs is copied anyway, uncounted) are not copied again, so they
+    need none. Files that cannot be read are left for the transfer to report."""
     dest_dev = dest.stat().st_dev
     need = 0
     for src in paths:
@@ -648,11 +656,11 @@ def _check_space(paths: list[Path], dest: Path, mode: Transfer) -> None:
             st = src.stat()
         except OSError:
             continue
-        if mode is Transfer.COPY or st.st_dev != dest_dev:
+        if (mode is Transfer.COPY or st.st_dev != dest_dev) and not _already_there(src, dest / src.name):
             need += st.st_size
-    free = shutil.disk_usage(dest).free
-    if need > free:
-        reason = f"{dest} has {_size(free)} free and the files need {_size(need)}; nothing was moved or copied"
+    free, spare = shutil.disk_usage(dest).free, space_reserve(dest)
+    if need and need + spare > free:
+        reason = f"{dest} has {_size(free)} free and the files need {_size(need)}, plus {_size(spare)} to spare"
         log.error("%s not started: %s", mode.value, reason)
         raise TransferStopped(reason, TransferCounts(0, 0, 0))
 

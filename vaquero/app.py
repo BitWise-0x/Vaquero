@@ -121,10 +121,12 @@ from vaquero.engine import (
     Transfer,
     TransferCounts,
     TransferStopped,
+    _size,
     last_run,
     list_media,
     pack_models,
     scan,
+    space_reserve,
     transfer_matches,
     undo_run,
 )
@@ -451,6 +453,17 @@ def time_left(elapsed: float, done: int, total: int, short: bool = False) -> str
         return "under a minute left" if short else " · under a minute left"
     text = f"{round(left / 60)} min left" if left < 3600 else f"{left / 3600:.1f} h left"
     return text if short else f" · about {text}"
+
+
+def _sentence(text: str) -> str:
+    return text if text.endswith((".", "!", "?")) else f"{text}."
+
+
+def _job_title(task: str) -> str:
+    """A job's task as a dialog title: "the face model download" -> "Face model download"."""
+    words = task.split(" ", 1)
+    rest = words[1] if len(words) == 2 and words[0] in ("a", "an", "the") else task
+    return rest[:1].upper() + rest[1:]
 
 
 def plural(n: int, word: str) -> str:
@@ -801,6 +814,7 @@ class TrimCounts(NamedTuple):
     empty: int  # no frame showed the person: nothing written
     failed: int
     total: int
+    stopped: str = ""  # why the pass ended before its last video ("" when it did not)
 
 
 class TrimWorker(Job):
@@ -818,6 +832,15 @@ class TrimWorker(Job):
     def cancel(self) -> None:
         self._cancel = True
 
+    def _no_room(self, video: Path) -> str:
+        """Why no more trims are written ("" when they are): the disk they go to is down to its last space_reserve."""
+        folder = self.options.folder or video.parent
+        try:
+            free, spare = shutil.disk_usage(folder).free, space_reserve(folder)
+        except OSError:
+            return ""  # the trim itself reports a folder that cannot be read
+        return f"{folder} has {_size(free)} free, under the {_size(spare)} kept to spare" if free < spare else ""
+
     def run(self) -> None:
         trimmed = empty = failed = 0
         n = len(self.videos)
@@ -826,6 +849,10 @@ class TrimWorker(Job):
                 if self._cancel:
                     break
                 link = {"link": video, "link_text": video.name}
+                if stopped := self._no_room(video):
+                    log.error("trim stopped before %s: %s", video.name, stopped, extra=link)
+                    self._emit_end(self.finished, TrimCounts(trimmed, empty, failed, n, stopped), False)
+                    return
                 log.info("trimming %s, %d of %d", video.name, i + 1, n, extra=link)
                 try:
                     result = trim_video(
@@ -924,6 +951,7 @@ class Window(QMainWindow):
         self.pending_check: object | None = None  # the folder check in flight before a scan or move
         self.preflight_then: Callable[[Path, Path, Path], None] = lambda *folders: None
         self.preflight_current: list[str] = [""]
+        self.preflight_what = ""  # the job the folder check is for, "Scan" or "Round up", for its messages
         self.retry: Callable[[], None] | None = None  # what Try again reruns after a failure
         self.after_job: Callable[[], None] | None = None  # runs once the current job's thread is released
         self.activity: macos.Activity | None = None  # keeps the Mac awake while a user-started job runs
@@ -1151,7 +1179,7 @@ class Window(QMainWindow):
         grid.addWidget(btn, row, 2)
         return edit
 
-    def _preflight(self, then: Callable[[Path, Path, Path], None]) -> None:
+    def _preflight(self, what: str, then: Callable[[Path, Path, Path], None]) -> None:
         """Check the folders on a thread, then call then(refs, source, dest) on the main thread. The window stays
         responsive while a share is slow, and a check that does not come back is reported instead of waited on."""
         named = {name: edit.text().strip() for name, edit in zip(FIELDS, (self.refs, self.source, self.dest), strict=True)}
@@ -1161,6 +1189,7 @@ class Window(QMainWindow):
         folders = {name: Path(text).expanduser() for name, text in named.items()}
         token, current = object(), [""]
         self.pending_check, self.preflight_then, self.preflight_current = token, then, current
+        self.preflight_what = what
         self.scan_btn.setEnabled(False)
         self.execute_btn.setEnabled(False)
         self.status.setText("Checking folders")
@@ -1176,7 +1205,8 @@ class Window(QMainWindow):
         (problem, blocked), folders = result
         self._set_busy(False)
         if problem:
-            self.status.setText(html.escape(problem))
+            log.warning("%s not started: %s", self.preflight_what, problem)
+            self._stopped(f"{self.preflight_what} not started", problem)
             return
         if blocked and not self.ask_for_access(blocked):
             return
@@ -1189,7 +1219,9 @@ class Window(QMainWindow):
         self._set_busy(False)
         where = self.preflight_current[0] or "A folder"
         log.warning("%s did not respond within %d s", where, PREFLIGHT_TIMEOUT_MS // 1000)
-        self.status.setText(f"{html.escape(where)} is not responding. Check the drive or network share, then try again.")
+        self._stopped(
+            f"{self.preflight_what} not started", f"{where} is not responding. Check the drive or network share, then try again."
+        )
 
     def _matches(self) -> list[ScanResult]:
         t = self.threshold.value()
@@ -1737,7 +1769,7 @@ class Window(QMainWindow):
         if self.packs.get(self.model.currentText()) is None:
             self.status.setText('No face model yet. <a href="models">Download it</a>')
             return
-        self._preflight(self._start_scan)
+        self._preflight("Scan", self._start_scan)
 
     def _start_scan(self, refs: Path, source: Path, dest: Path) -> None:
         pack = self.packs.get(self.model.currentText())
@@ -1831,6 +1863,25 @@ class Window(QMainWindow):
         self.menu_status = shorten(f"Cancelled: {short or text}" if cancelled else (short or text))
         self._tell_if_away(f"{'Cancelled' if cancelled else 'Done'}: {text}")
 
+    def _stopped(self, title: str, reason: str, summary: str = "", short: str = "") -> None:
+        """A job that could not start, or stopped part way (summary says what it did first): the reason in the
+        status line and the menu bar menu, and in a dialog, so it is not missed."""
+        text = f"{_sentence(reason)} {summary}" if summary else reason
+        self.status.setText(f"<b>{'STOPPED' if summary else 'NOT STARTED'}</b>: {status_value(text)}")
+        self.menu_status = shorten(f"{title}: {short or reason}")
+        detail = _sentence(reason) + (f"\n\n{_sentence(summary[:1].upper() + summary[1:])}" if summary else "")
+        self._warn(title, detail)
+        self._tell_if_away(f"{title}: {reason}")
+
+    def _warn(self, title: str, detail: str) -> None:
+        """A warning sheet on the window, title as its headline (macOS shows no window title on one). It does not
+        block: the event loop, and any job after this one, keep running."""
+        box = QMessageBox(QMessageBox.Icon.Warning, title, title, QMessageBox.StandardButton.Ok, self)
+        box.setTextFormat(Qt.TextFormat.PlainText)  # paths and error text, never markup
+        box.setInformativeText(detail)
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        box.open()
+
     def _tell_if_away(self, text: str, badge: str = "") -> None:
         """When a job ends while the window is hidden or another app is in front: bounce the Dock icon, badge it,
         and show a notification from the menu bar icon, as the settings allow."""
@@ -1870,9 +1921,10 @@ class Window(QMainWindow):
             f" ({review} to review)" if review else ""
         )
         short = f"{plural(len(matches), 'match')} in {plural(len(results), 'file')}"
-        self._done(
-            f"Stopped: {stopped}. {summary}" if stopped else summary, cancelled, f"Stopped: {short}" if stopped else short
-        )
+        if stopped:
+            self._stopped("Scan stopped", stopped, summary, short)
+        else:
+            self._done(summary, cancelled, short)
         if matches and not (self.isVisible() and self.isActiveWindow()) and self.dock_shown() and cocoa():
             macos.set_dock_badge(str(len(matches)))
 
@@ -1895,6 +1947,7 @@ class Window(QMainWindow):
             self.results = [r for r in self.results if r.path not in self.job.moved]
 
     def _on_failed(self, msg: str) -> None:
+        task = self.task
         if isinstance(self.job, TrimWorker) and self.round_up_summary:
             msg = f"{self.round_up_summary}; trim {msg}"
         self._record_dispositions()
@@ -1907,6 +1960,8 @@ class Window(QMainWindow):
             self.status.setText(f'Failed: {html.escape(msg)} &nbsp;<a href="retry" style="color:{theme.SIGNAL}">Try again</a>')
         else:
             self.status.setText(f"Failed: {html.escape(msg)}")
+        if task and not self.stopping:  # a quiet background check fails without a dialog
+            self._warn(f"{_job_title(task)} failed", msg)
 
     def _on_status_link(self, link: str) -> None:
         if link.startswith("https://"):
@@ -1922,7 +1977,11 @@ class Window(QMainWindow):
 
     def execute(self) -> None:
         if self._matches():
-            self._preflight(self._execute)
+            self._preflight("Round up", self._execute)
+        elif self.results:
+            self.status.setText(f"No matches at threshold {self.threshold.value():.2f}. Lower it to round some up.")
+        else:
+            self.status.setText("Nothing to round up yet. Scan first.")
 
     def _execute(self, refs: Path, source: Path, dest: Path) -> None:
         matches = self._matches()
@@ -1981,7 +2040,11 @@ class Window(QMainWindow):
         summary = f"trimmed {counts.trimmed} of {plural(counts.total, 'video')}" + (
             f", {counts.empty} without {self.scan_person}" if counts.empty else ""
         ) + (f", {counts.failed} failed" if counts.failed else "")
-        self._done(f"{self.round_up_summary}; {summary}", cancelled, short=f"Trimmed {plural(counts.trimmed, 'video')}")
+        short = f"Trimmed {plural(counts.trimmed, 'video')}"
+        if counts.stopped:
+            self._stopped("Trim stopped", counts.stopped, f"{self.round_up_summary}; {summary}", short)
+            return
+        self._done(f"{self.round_up_summary}; {summary}", cancelled, short=short)
 
     def _on_listing(self, found: int) -> None:
         self.status.setText(f"Listing files {status_value(f'{found:,} found')}")
@@ -1992,16 +2055,18 @@ class Window(QMainWindow):
 
     def _on_transfer_finished(self, counts: TransferCounts, cancelled: bool, stopped: str) -> None:
         verb = self._transfer_verb()
+        touched = counts.done or counts.failed or counts.skipped or counts.already
         there = (
             (f", {counts.skipped} already there" if counts.skipped else "")
             + (f", {counts.already} already there, originals removed" if counts.already else "")
             + (f", {counts.replaced} replaced" if counts.replaced else "")
             + (f", {counts.kept} kept beside the new file" if counts.kept else "")
         )
-        log.info(
-            "%s done: %d %s%s, %d failed%s",
-            self.transfer_mode.value, counts.done, verb, there, counts.failed, " (cancelled)" if cancelled else "",
-        )
+        if touched or not stopped:  # one that never started has no counts to report, only why (logged by the engine)
+            log.info(
+                "%s done: %d %s%s, %d failed%s",
+                self.transfer_mode.value, counts.done, verb, there, counts.failed, " (cancelled)" if cancelled else "",
+            )
         if counts.replaced:
             log.warning(
                 "%s replaced: the old ones are in the Trash, and Undo puts them back until the Trash is emptied",
@@ -2020,8 +2085,7 @@ class Window(QMainWindow):
         summary = f"{verb} {counts.done}{there}, {counts.failed} failed. Undo list in {self.journal.name}"
         short = f"{verb.capitalize()} {plural(counts.done, 'file')}" + (f", {counts.failed:,} failed" if counts.failed else "")
         if stopped:
-            moved_any = counts.done or counts.failed or counts.skipped or counts.already
-            self._done(f"Stopped: {stopped}. {summary}" if moved_any else f"Stopped: {stopped}", cancelled, f"Stopped: {short}")
+            self._stopped(f"Round up {'stopped' if touched else 'not started'}", stopped, *((summary, short) if touched else ()))
             return
         self.round_up_summary = summary
         if self.trim_after and not cancelled and isinstance(job, TransferWorker) and self._trim_placed(job):

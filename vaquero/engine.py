@@ -652,10 +652,9 @@ def _check_space(paths: list[Path], dest: Path, mode: Transfer) -> None:
             need += st.st_size
     free = shutil.disk_usage(dest).free
     if need > free:
-        raise TransferStopped(
-            f"{dest} has {_size(free)} free and the files need {_size(need)}; nothing was moved or copied",
-            TransferCounts(0, 0, 0),
-        )
+        reason = f"{dest} has {_size(free)} free and the files need {_size(need)}; nothing was moved or copied"
+        log.error("%s not started: %s", mode.value, reason)
+        raise TransferStopped(reason, TransferCounts(0, 0, 0))
 
 
 def _size(n: int) -> str:

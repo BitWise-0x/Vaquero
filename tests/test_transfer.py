@@ -1,6 +1,7 @@
 """Transfers across volumes and into a full or vanishing destination, on a real second volume (a RAM disk)."""
 
 import csv
+import logging
 import shutil
 import subprocess
 import uuid
@@ -211,14 +212,17 @@ def test_a_vanished_scan_folder_stops_the_scan_with_the_results_so_far(tmp_path:
     assert 2 <= len(got) < len(files)
 
 
-def test_a_destination_too_small_stops_before_the_first_file(tmp_path: Path, volume: Path) -> None:
+def test_a_destination_too_small_stops_before_the_first_file(
+    tmp_path: Path, volume: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     files = [touch(tmp_path / "src" / f"{n}.jpg", b"\xff" * (2 << 20)) for n in "abc"]
     journal = tmp_path / "moves.csv"
 
-    with pytest.raises(TransferStopped, match="nothing was moved or copied") as stopped:
+    with caplog.at_level(logging.ERROR), pytest.raises(TransferStopped, match="nothing was moved or copied") as stopped:
         transfer_matches(files, volume / "out", journal)
 
     assert stopped.value.counts == TransferCounts(0, 0, 0)
+    assert "move not started" in caplog.text and "free and the files need" in caplog.text
     assert all(f.exists() for f in files) and not list((volume / "out").iterdir())
 
 

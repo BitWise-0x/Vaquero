@@ -229,7 +229,7 @@ class SettingsDialog(QDialog):
         grid = QGridLayout(box)
         self.state_labels: dict[str, QLabel] = {}
         w = self.window_
-        for row, (name, edit) in enumerate((("Reference faces", w.refs), ("Folder to scan", w.source), ("Destination", w.dest))):
+        for row, (name, edit) in enumerate((("Reference face", w.refs), ("Folder to scan", w.source), ("Destination", w.dest))):
             where = edit.text().strip() or "not chosen"
             label = QLabel(f"{name}<br><span style='color:{theme.DIM}'>{html.escape(where)}</span>")
             label.setTextFormat(Qt.TextFormat.RichText)
@@ -257,7 +257,7 @@ class SettingsDialog(QDialog):
         """Folder checks can stall on a dead share, so they run on a thread and report back."""
         for label in self.state_labels.values():
             label.setText("Checking…")
-        texts = {"Reference faces": self.window_.refs.text(), "Folder to scan": self.window_.source.text(),
+        texts = {"Reference face": self.window_.refs.text(), "Folder to scan": self.window_.source.text(),
                  "Destination": self.window_.dest.text()}
         self._checked = _Checked()
         self._checked.done.connect(self._show_access, Qt.ConnectionType.QueuedConnection)

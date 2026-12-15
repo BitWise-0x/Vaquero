@@ -3,7 +3,7 @@ title: Reference photos
 description: The photos Vaquero learns a face from, and what makes a good set.
 ---
 
-The **Reference faces** folder holds a few photos of the person to find. Vaquero learns their face from these photos, with no training step.
+The **Reference face** folder holds a few photos of the person to find. Vaquero learns their face from these photos, with no training step.
 
 ## A good set
 
@@ -21,7 +21,7 @@ Any [photo type](using.md#file-types) works, including HEIC.
 3. In each photo, the face closest to that person is used.
 4. Each photo is then compared with the average of the others. A photo of someone else falls far from it and is dropped, with a warning in the log.
 
-The log's **References** section lists each reference photo kept, with how closely its face matches the others, how many were kept, and names any photo that was dropped, had no face, or used a face other than the largest.
+The log's **Reference face** section lists each reference photo kept, with how closely its face matches the others, how many were kept, and names any photo that was dropped, had no face, or used a face other than the largest.
 
 ## Messages
 

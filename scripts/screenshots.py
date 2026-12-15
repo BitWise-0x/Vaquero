@@ -70,11 +70,11 @@ def fill(w: ui.Window) -> None:
 
 def scan_setup(w: ui.Window) -> None:
     w._start_log(LOG_FILE)
-    ui.section("References")
+    ui.section("Reference face")
     ui.log.info("%d photos in %s", REFS_KEPT, REFS, extra={"link": REFS, "link_text": str(REFS)})
     for name, sim in REF_PHOTOS:
         ui.log.info("kept %.3f · %s", sim, name, extra={"link": REFS / name, "link_text": name})
-    ui.log.info("references: %d kept of %d photos", REFS_KEPT, REFS_KEPT)
+    ui.log.info("reference face: %d kept of %d photos", REFS_KEPT, REFS_KEPT)
     ui.section("Scanning")
     ui.log.info("%d files in %s", TOTAL, SOURCE, extra={"link": SOURCE, "link_text": str(SOURCE)})
     w.scan_root = SOURCE

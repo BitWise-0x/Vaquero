@@ -271,7 +271,7 @@ class FaceMatcher:
             raise ValueError("references disagree with each other, no consistent face")
         self.refs = np.stack(kept)
         self.centroid = _unit(self.refs.mean(0))
-        log.info("references: %d kept of %d photos", len(kept), len(listed))
+        log.info("reference face: %d kept of %d photos", len(kept), len(listed))
         return len(kept)
 
     @property

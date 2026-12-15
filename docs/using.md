@@ -7,7 +7,7 @@ description: Pick the folders, scan, check the matches, then copy or move them.
 
 ## A scan, start to finish
 
-1. **Reference faces**: pick a folder with three to five photos of the person. See [Reference photos](reference-photos.md).
+1. **Reference face**: pick a folder with three to five photos of the person. See [Reference photos](reference-photos.md).
 2. **Folder to scan**: pick where to look. Turn on **Scan subfolders** to look inside its folders too.
 3. **Destination**: pick where the matches go. It is created if missing and never scanned.
 4. Click **Scan**. Nothing moves yet.
@@ -23,7 +23,7 @@ With **Videos: Trim to the person** on, **Round up** also cuts each matched MOV,
 
 | Option | Default | Description |
 |---|---|---|
-| Reference faces | | Folder of photos of the person to find |
+| Reference face | | Folder of photos of the person to find |
 | Folder to scan | | Folder searched for that person |
 | Destination | | Where matches go; created if missing |
 | Move / Copy | Move | What **Round up** does with the matches |
@@ -126,7 +126,7 @@ Vaquero shows in the Dock, in the menu bar, or both; choose in **Settings**. One
 
 ## The log
 
-The log opens with the version and the engine in use, then splits into sections: **Setup** (the run's settings), **References** (each reference photo kept, with how closely it matches the others, or dropped), **Scanning**, **Result** (matches split into photos and videos), then **Move** or **Copy** with one progress bar, and **Trim** with one progress bar for all the videos. The matches themselves are in **Matches**, above the log. Its done line counts the existing files an overwrite replaced and those kept because they could not go to the Trash, each also called out in orange. Kept reference photos are green, warnings orange, errors red. Every file and folder name is a link: click it to open it, Option-click to show it in the Finder, or right-click for **Open**, **Show in Finder** and **Copy Path**. Hovering shows the full path. A file no longer there is reported in the status line, with the nearest folder that still is in the log.
+The log opens with the version and the engine in use, then splits into sections: **Setup** (the run's settings), **Reference face** (each reference photo kept, with how closely it matches the others, or dropped), **Scanning**, **Result** (matches split into photos and videos), then **Move** or **Copy** with one progress bar, and **Trim** with one progress bar for all the videos. The matches themselves are in **Matches**, above the log, each as the scan finds it. Its done line counts the existing files an overwrite replaced and those kept because they could not go to the Trash, each also called out in orange. Kept reference photos are green, warnings orange, errors red. Every file and folder name is a link: click it to open it, Option-click to show it in the Finder, or right-click for **Open**, **Show in Finder** and **Copy Path**. Hovering shows the full path. A file no longer there is reported in the status line, with the nearest folder that still is in the log.
 
 ![Right-click on a file in the log: Open, Show in Finder, Copy Path](screenshots/log-menu.png)
 

@@ -258,7 +258,7 @@ def test_a_folder_check_that_hangs_is_reported_not_waited_on(tmp_path: Path, mon
 def test_folder_problems_are_found_before_a_scan(tmp_path: Path) -> None:
     ok = tmp_path / "ok"
     ok.mkdir()
-    named = {"Reference faces": ok, "Folder to scan": ok, "Destination": tmp_path / "new"}
+    named = {"Reference face": ok, "Folder to scan": ok, "Destination": tmp_path / "new"}
     assert ui.folder_problem(named, [""]) == ("", [])
     assert ui.folder_problem({**named, "Folder to scan": tmp_path / "nope"}, [""])[0] == "Folder to scan: not a folder"
     gone = {**named, "Destination": Path("/Volumes/NoSuchDriveXYZ/out")}
@@ -310,3 +310,16 @@ def test_a_quit_from_macos_does_not_quit_again_from_the_close(tmp_path: Path, mo
     w.show()
     w.quit_app()
     assert quits == [True]
+
+
+def test_matches_list_fills_while_the_scan_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each match shows as the scan reports it, best first; files under the threshold do not."""
+    w = _window(tmp_path, monkeypatch)
+    w.scan_root = tmp_path
+    w.threshold.setValue(0.35)
+    for i, score in enumerate((0.5, 0.1, 0.9)):
+        w._on_progress(i + 1, 3, ui.ScanResult(tmp_path / f"{i}.jpg", "image", score, 1, 1), 2)
+
+    rows = [w.match_list.item(row, 1).text() for row in range(w.match_list.rowCount())]
+    assert rows == ["0.900", "0.500"]
+    assert w.match_list.item(0, 2).text() == "1/2"

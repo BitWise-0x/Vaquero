@@ -190,7 +190,7 @@ files against it, and lists the matches. Nothing moves until you click <b>Round 
 
 <h3>Folders</h3>
 <ul>
-<li><span class="term">Reference faces</span>: a folder of photos of the person to find. Three to five clear photos
+<li><span class="term">Reference face</span>: a folder of photos of the person to find. Three to five clear photos
 from different angles work best. Other people may be in them: Vaquero uses the person who appears across the photos.
 If every photo shows the same two people, add one of the person alone. A photo of someone else is dropped and noted
 in the log.</li>
@@ -262,9 +262,9 @@ menu opens on the job's progress bar and time left, with Cancel, Scan, Undo and 
 <h3>Reading the results</h3>
 <p>Above the log, <b>Scanned</b> counts files done and <b>Matches found</b> counts matches so far, in amber.
 The line ends with <b>DONE</b> or <b>CANCELLED</b>.</p>
-<p><b>Matches</b> lists each match with its result, score, refs, kind and file, best first. Click a column to sort by
+<p><b>Matches</b> lists each match as the scan finds it, with its result, score, refs, kind and file, best first. Click a column to sort by
 it. Double-click a match to open it, or right-click it to show it in the Finder or copy its path.</p>
-<p>The log is split into sections: <b>Setup</b>, <b>References</b>, <b>Scanning</b>, <b>Result</b>, then
+<p>The log is split into sections: <b>Setup</b>, <b>Reference face</b>, <b>Scanning</b>, <b>Result</b>, then
 <b>Move</b> or <b>Copy</b>, and <b>Trim</b>. Click a file or folder name in the log to open it, Option-click to show it in the
 Finder, or right-click it to copy its path. Hover over a name for its full path.</p>
 <p>Each reference photo shows <code>kept</code> and how closely its face matches the other reference photos.
@@ -372,20 +372,33 @@ class MatchList(QTableWidget):
         self.setSortingEnabled(False)  # rows filled while sorting would move under the loop
         self.setRowCount(len(matches))
         for row, r in enumerate(matches):
-            kind = verdict(r, threshold)
-            shown = str(r.path.relative_to(root)) if root and r.path.is_relative_to(root) else str(r.path)
-            cells = ((kind, None), (f"{r.score:.3f}", r.score), (f"{r.agree}/{refs}", r.agree), (r.kind, None), (shown, None))
-            for col, (text, key) in enumerate(cells):
-                item = _Cell(text)
-                if key is not None:
-                    item.setData(SORT_ROLE, key)
-                self.setItem(row, col, item)
-            self.item(row, 0).setForeground(QColor(LEVEL_COLORS[logging.WARNING] if kind == "review" else MATCH_COLOR))
-            file = self.item(row, len(cells) - 1)
-            file.setData(PATH_ROLE, str(r.path))
-            file.setToolTip(str(r.path))
+            self._fill(row, r, threshold, refs, root)
         self.setSortingEnabled(True)
         self.sortByColumn(*sorting)
+
+    def add_match(self, r: ScanResult, threshold: float, refs: int, root: Path | None) -> None:
+        """One match as the scan finds it, sorted into place."""
+        sorting = self.horizontalHeader().sortIndicatorSection(), self.horizontalHeader().sortIndicatorOrder()
+        self.setSortingEnabled(False)
+        row = self.rowCount()
+        self.insertRow(row)
+        self._fill(row, r, threshold, refs, root)
+        self.setSortingEnabled(True)
+        self.sortByColumn(*sorting)
+
+    def _fill(self, row: int, r: ScanResult, threshold: float, refs: int, root: Path | None) -> None:
+        kind = verdict(r, threshold)
+        shown = str(r.path.relative_to(root)) if root and r.path.is_relative_to(root) else str(r.path)
+        cells = ((kind, None), (f"{r.score:.3f}", r.score), (f"{r.agree}/{refs}", r.agree), (r.kind, None), (shown, None))
+        for col, (text, key) in enumerate(cells):
+            item = _Cell(text)
+            if key is not None:
+                item.setData(SORT_ROLE, key)
+            self.setItem(row, col, item)
+        self.item(row, 0).setForeground(QColor(LEVEL_COLORS[logging.WARNING] if kind == "review" else MATCH_COLOR))
+        file = self.item(row, len(cells) - 1)
+        file.setData(PATH_ROLE, str(r.path))
+        file.setToolTip(str(r.path))
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:  # noqa: N802 (Qt override)
         if (row := self.rowAt(event.pos().y())) >= 0:
@@ -530,7 +543,7 @@ def blocked_folders(folders: list[Path]) -> list[Path]:
     return blocked
 
 
-FIELDS = ("Reference faces", "Folder to scan", "Destination")
+FIELDS = ("Reference face", "Folder to scan", "Destination")
 PREFLIGHT_TIMEOUT_MS = 20_000
 
 
@@ -651,7 +664,7 @@ class Job(QObject):
 
 
 class ScanWorker(Job):
-    progress = Signal(int, int, float)  # done, total, score of the file just scanned
+    progress = Signal(int, int, object, int)  # done, total, the file just scanned (ScanResult), reference photos kept
     finished = Signal(list, bool, int, str)  # list[ScanResult], cancelled, reference photos kept, why it stopped early
     listing = Signal(int)  # media files found so far, while the folder is listed
     failed = Signal(str)
@@ -683,7 +696,7 @@ class ScanWorker(Job):
     def run(self) -> None:
         try:
             matcher = FaceMatcher(self.model_dir)
-            section("References")
+            section("Reference face")
             matcher.load_references(self.refs)
             self.ref_count = matcher.ref_count
             self.matcher = matcher
@@ -718,7 +731,7 @@ class ScanWorker(Job):
                                 f"{r.agree}/{self.ref_count}", f"{self.threshold:.2f}", r.path,
                             ]
                         )
-                        self.progress.emit(len(results), total, r.score)
+                        self.progress.emit(len(results), total, r, self.ref_count)
             if self._cancel:
                 log.warning("scan cancelled after %d of %d files", len(results), total)
             self._emit_end(self.finished, results, self._cancel, self.ref_count, "")
@@ -961,7 +974,7 @@ class Window(QMainWindow):
         outer.addSpacing(10)
         folders = QGroupBox("Folders")
         grid = QGridLayout(folders)
-        self.refs = self._folder_row(grid, 0, "Reference faces", "refs")
+        self.refs = self._folder_row(grid, 0, "Reference face", "refs")
         self.source = self._folder_row(grid, 1, "Folder to scan", "source")
         self.dest = self._folder_row(grid, 2, "Destination", "dest")
         grid.setColumnStretch(1, 1)
@@ -1662,7 +1675,7 @@ class Window(QMainWindow):
         Off the main thread because an unreachable network share can stall a directory read."""
         named = [
             (name, Path(e.text().strip()).expanduser())
-            for name, e in (("Reference faces", self.refs), ("Folder to scan", self.source), ("Destination", self.dest))
+            for name, e in (("Reference face", self.refs), ("Folder to scan", self.source), ("Destination", self.dest))
             if e.text().strip()
         ]
         if not named:
@@ -1763,7 +1776,7 @@ class Window(QMainWindow):
         self.live_found = 0
         self._show_found(0)
         self._run(job, "a scan")
-        self.status.setText("Loading models and references")
+        self.status.setText("Loading models and reference face")
 
     def _confirm_stop(self, title: str, stop: str) -> bool:
         """Ask before a quit or cancel stops a running scan, move, copy or download; True to go ahead."""
@@ -1790,9 +1803,10 @@ class Window(QMainWindow):
     def _show_found(self, n: int) -> None:
         self.found.setText(f"Matches found: {status_value(str(n))}")
 
-    def _on_progress(self, done: int, total: int, score: float) -> None:
-        if score >= self.threshold.value():
+    def _on_progress(self, done: int, total: int, r: ScanResult, refs: int) -> None:
+        if r.score >= self.threshold.value():
             self.live_found += 1
+            self.match_list.add_match(r, self.threshold.value(), refs, self.scan_root)
         self.status.setText(f"Scanned: {status_value(f'{done} of {total}')}")
         self._log_progress("scan", done, total, f"{done} of {total} files")
         self._show_found(self.live_found)

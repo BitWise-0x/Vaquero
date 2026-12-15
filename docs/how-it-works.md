@@ -9,7 +9,7 @@ Everything runs on your Mac. No photo, face or log leaves it. The network is use
 
 ## The scan
 
-1. **References**: every face in the reference photos is found and turned into an embedding, a list of numbers that describes a face. The person common to the photos is chosen, photos of anyone else are dropped, and the average of the rest is the reference face. See [Reference photos](reference-photos.md#how-the-person-is-chosen).
+1. **Reference face**: every face in the reference photos is found and turned into an embedding, a list of numbers that describes a face. The person common to the photos is chosen, photos of anyone else are dropped, and the average of the rest is the reference face. See [Reference photos](reference-photos.md#how-the-person-is-chosen).
 2. **Detection**: in each photo, or each sampled video frame, SCRFD finds every face and five landmarks (eyes, nose, mouth corners). When it finds none, it tries once more on the image with a border added, which catches faces that fill the frame.
 3. **Recognition**: each face is aligned on its landmarks and embedded with ArcFace.
 4. **Scoring**: a file's score is its best face's cosine similarity to the reference face. A video takes the best across its sampled frames.

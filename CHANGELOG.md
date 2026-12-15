@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.34.0 (2026-12-15)
+
+### Features
+
+- List matches while the scan runs and name the references field Reference face
+  ([`c4886e8`](https://github.com/BitWise-0x/Vaquero/commit/c4886e8d7b3b6e3550c19bada5095891eecdd5ec))
+
+
 ## v0.33.0 (2026-12-15)
 
 ### Chores

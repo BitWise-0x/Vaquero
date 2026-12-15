@@ -72,9 +72,9 @@ Three to five clear photos of the person are enough. No training.
 |---|---|
 | <img src="docs/screenshots/undo.png" alt="Edit > Undo asking before it reverses the last copy" width="420"/> | <img src="docs/screenshots/log-menu.png" alt="Right-click on a file in the log: Open, Show in Finder, Copy Path" width="420"/> |
 
-| Trim | Trim to Person |
+| Trim | Finished trim |
 |---|---|
-| <img src="docs/screenshots/trimming.webp" alt="A matched video trimmed down to the scenes with the person" width="420"/> | <img src="docs/screenshots/trim-menu.png" alt="Right-click on a matched video in the log: Trim to Person" width="420"/> |
+| <img src="docs/screenshots/trimming.webp" alt="A matched video trimmed down to the scenes with the person" width="420"/> | <img src="docs/screenshots/trim-done.png" alt="The log after a trim: the stretches kept, the new video linked" width="420"/> |
 
 ---
 
@@ -106,7 +106,7 @@ Pick the reference photos, a folder to scan and a destination, then **Scan**. Ch
 - **Photos and videos**: JPEG, HEIC, PNG and more; videos are checked on evenly spaced frames (10 by default)
 - **Subfolders**: optional; hidden folders and the destination are skipped
 - **Live threshold**: change it after a scan and the matches update without rescanning
-- **Trim videos to the person**: one click cuts a matched video down to the stretches the person is in, in HEVC or H.264, keeping its capture date
+- **Trim videos to the person**: Round up cuts each matched video down to the stretches the person is in, in HEVC or H.264, keeping its capture date
 - **Lookalikes flagged**: borderline matches are marked `review`
 - **Copy or move**: with keep-both or overwrite when a name is taken; an overwritten file goes to the Trash, and one that cannot is kept beside the new one
 - **Undo**: **Edit > Undo** puts the last copy or move back

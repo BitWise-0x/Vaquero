@@ -11,13 +11,13 @@ description: Pick the folders, scan, check the matches, then copy or move them.
 2. **Folder to scan**: pick where to look. Turn on **Scan subfolders** to look inside its folders too.
 3. **Destination**: pick where the matches go. It is created if missing and never scanned.
 4. Click **Scan**. Nothing moves yet.
-5. Check the matches in the log. Click any file name to open it.
+5. Check the matches in **Matches**, above the log. Double-click one to open it; click a column to sort.
 6. Choose **Copy** or **Move**, then click **Round up**.
 7. Changed your mind? **Edit > Undo** puts the files back.
 
 ## Trim a video
 
-A matched MOV, MP4 or M4V video ends its log line with **Trim**: click it, or right-click the video and choose **Trim to Person**, to cut it down to the scenes with the person as a new video. [Trim a video](trim.md) covers it in full.
+With **Videos: Trim to the person** on, **Round up** also cuts each matched MOV, MP4 or M4V down to the scenes with the person, as a new video beside it in the destination. [Trim a video](trim.md) covers it in full.
 
 ## Options
 
@@ -49,7 +49,7 @@ Other files are left alone. Hidden files and folders are skipped.
 
 A file's score is how closely its best-matching face resembles the person, from -1 to 1. Photos of the same person usually score 0.5 to 0.8; different people rarely pass 0.25. The default threshold is 0.35.
 
-Matches from 0.35 to 0.45 are where hard shots (small, blurred, side-on or heavily filtered faces) and lookalikes overlap. They are logged as `review` in orange, clearer matches as `match` in green. The done line counts the review matches.
+Matches from 0.35 to 0.45 are where hard shots (small, blurred, side-on or heavily filtered faces) and lookalikes overlap. They are listed as `review` in orange, clearer matches as `match` in green. The done line counts the review matches.
 
 Each match also shows `refs N/M`: how many of the M reference photos its face matches on its own. A real match usually matches most of them (`5/5`); a lookalike resembles the average face but few single photos (`0/5`, `1/5`).
 
@@ -120,14 +120,13 @@ Vaquero shows in the Dock, in the menu bar, or both; choose in **Settings**. One
 | Trim: Video format | HEVC | HEVC for smaller files, H.264 for older devices and players; both at the encoder's highest quality |
 | Trim: Finding the person | Standard | How often the whole video is checked: a frame each second, every 2 seconds (Fast) or every half second (Thorough, about twice as long) |
 | Trim: Extra around each scene | None | Extra video kept before and after each stretch: half a second or one second |
-| Trim: Save trimmed videos | Beside the original video | Or in the destination folder set in the main window, created if missing |
 | Keep the newest scan logs and reports | `50` | Older ones are removed when Vaquero opens |
 
 **Access** lists each chosen folder as macOS sees it: OK, needs your permission, drive not connected, not found or no permission, and whether Vaquero has Full Disk Access, with buttons to the matching privacy settings. **Files** shows where the logs, the face model and the undo journal live. **Check Face Model** compares the model files with their pinned checksums and downloads a damaged model again; **Reset Settings…** forgets the folders, options and window size.
 
 ## The log
 
-The log opens with the version and the engine in use, then splits into sections: **Setup** (the run's settings), **References** (each reference photo kept, with how closely it matches the others, or dropped), **Scanning**, **Matches**, **Result** (matches split into photos and videos), then **Move** or **Copy** with one progress bar, and **Trim** for each trimmed video. Its done line counts the existing files an overwrite replaced and those kept because they could not go to the Trash, each also called out in orange. Matches and kept reference photos are green, review matches and warnings orange, errors red. Every file and folder name is a link: click it to open it, Option-click to show it in the Finder, or right-click for **Open**, **Show in Finder** and **Copy Path**, plus **Trim to Person** on a video. Hovering shows the full path. A file no longer there is reported in the status line, with the nearest folder that still is in the log.
+The log opens with the version and the engine in use, then splits into sections: **Setup** (the run's settings), **References** (each reference photo kept, with how closely it matches the others, or dropped), **Scanning**, **Result** (matches split into photos and videos), then **Move** or **Copy** with one progress bar, and **Trim** with one progress bar for all the videos. The matches themselves are in **Matches**, above the log. Its done line counts the existing files an overwrite replaced and those kept because they could not go to the Trash, each also called out in orange. Kept reference photos are green, warnings orange, errors red. Every file and folder name is a link: click it to open it, Option-click to show it in the Finder, or right-click for **Open**, **Show in Finder** and **Copy Path**. Hovering shows the full path. A file no longer there is reported in the status line, with the nearest folder that still is in the log.
 
 ![Right-click on a file in the log: Open, Show in Finder, Copy Path](screenshots/log-menu.png)
 

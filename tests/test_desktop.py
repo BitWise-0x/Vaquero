@@ -311,51 +311,45 @@ def test_the_result_counts_photo_and_video_matches(w: "ui.Window", tmp_path: Pat
     assert "scan done: 3 matches (2 photos, 1 video) of 4 files" in caplog.messages
 
 
-def test_trim_links_appear_only_on_videos_apple_can_read(w: "ui.Window", tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+def test_matches_go_in_the_list_not_the_log(w: "ui.Window", tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     import logging
 
     from vaquero.engine import ScanResult
 
     w.scan_root = tmp_path
     results = [
-        ScanResult(tmp_path / "a.jpg", "image", 0.7, 1, 3),
-        ScanResult(tmp_path / "b.mov", "video", 0.7, 1, 3),
-        ScanResult(tmp_path / "c.mkv", "video", 0.7, 1, 3),
+        ScanResult(tmp_path / "a.jpg", "image", 0.40, 1, 3),
+        ScanResult(tmp_path / "b.mov", "video", 0.70, 1, 28),
+        ScanResult(tmp_path / "c.jpg", "image", 0.05, 1, 0),
     ]
     with caplog.at_level(logging.INFO, logger=ui.log.name):
-        w._on_finished(results, False, 3, "")
+        w._on_finished(results, False, 29, "")
 
-    lines = {Path(r.link).name: ui.colorize(r) for r in caplog.records if getattr(r, "link", None) and r.getMessage().startswith("match")}
-    assert ui.TRIM_PREFIX in lines["b.mov"]
-    assert ui.TRIM_PREFIX not in lines["a.jpg"] and ui.TRIM_PREFIX not in lines["c.mkv"]
-    assert ui.trim_target(ui.trim_href(tmp_path / "b.mov")) == tmp_path / "b.mov"
-    assert "Trim on a video line cuts it down to the person" in caplog.messages
+    rows = [[w.match_list.item(r, c).text() for c in range(5)] for r in range(w.match_list.rowCount())]
+    assert rows == [["match", "0.700", "28/29", "video", "b.mov"], ["review", "0.400", "3/29", "image", "a.jpg"]]
+    assert not [m for m in caplog.messages if m.startswith(("match ", "review "))]
+    w.match_list.sortByColumn(2, ui.Qt.SortOrder.AscendingOrder)
+    assert [w.match_list.item(r, 2).text() for r in range(2)] == ["3/29", "28/29"]  # by count, not as text
+    for col, first in ((0, "match"), (1, "0.400"), (3, "image"), (4, "a.jpg")):
+        w.match_list.sortByColumn(col, ui.Qt.SortOrder.AscendingOrder)
+        assert w.match_list.item(0, col).text() == first
+    w.threshold.setValue(0.5)
+    assert w.match_list.rowCount() == 1
 
 
-def test_right_click_offers_trim_on_matched_videos_only(w: "ui.Window", tmp_path: Path) -> None:
-    from PySide6.QtCore import QPoint
-
+def test_right_click_on_a_match_offers_open_show_and_copy(w: "ui.Window", tmp_path: Path) -> None:
     from vaquero.engine import ScanResult
 
-    video = touch(tmp_path / "b.mov")
-    other = touch(tmp_path / "b.Anna.mp4")
-    w.results = [ScanResult(video, "video", 0.7, 1, 3)]
-    w.log_view.setHtml(
-        f'<p><a href="{QUrl.fromLocalFile(str(video)).toString()}">b.mov</a></p>'
-        f'<p><a href="{ui.trim_href(video)}">Trim</a></p>'
-    )
-    w.log_view.resize(400, 200)
-    w.show()
-    QApplication.processEvents()
+    w.scan_root = tmp_path
+    w._on_finished([ScanResult(touch(tmp_path / "a.jpg"), "image", 0.7, 1, 3)], False, 3, "")
+    opened: list[str] = []
+    w.match_list.open_requested.disconnect()
+    w.match_list.open_requested.connect(lambda url: opened.append(url.toLocalFile()))
 
-    on_name = [a.text() for a in w.log_view.link_menu(QPoint(8, 8)).actions() if not a.isSeparator()]
-    assert on_name[:4] == ["Open", "Show in Finder", "Copy Path", "Trim to Person"]
-    y = w.log_view.document().documentLayout().blockBoundingRect(w.log_view.document().findBlockByNumber(1)).center().y()
-    on_trim = [a.text() for a in w.log_view.link_menu(QPoint(8, int(y))).actions() if not a.isSeparator()]
-    assert on_trim[0] == "Trim to Person" and "Open" not in on_trim
-    w.log_view.setHtml(f'<a href="{QUrl.fromLocalFile(str(other)).toString()}">b.Anna.mp4</a>')
-    QApplication.processEvents()
-    assert "Trim to Person" not in [a.text() for a in w.log_view.link_menu(QPoint(8, 8)).actions()]  # a trimmed result
+    menu = w.match_list.row_menu(0)
+    assert [a.text() for a in menu.actions()] == ["Open", "Show in Finder", "Copy Path"]
+    menu.actions()[0].trigger()
+    assert opened == [str(tmp_path / "a.jpg")]
 
 
 def wait_until(done, seconds: float = 30) -> None:
@@ -367,75 +361,123 @@ def wait_until(done, seconds: float = 30) -> None:
         time.sleep(0.02)
 
 
-def test_trim_needs_a_scan_a_matched_video_and_the_file(w: "ui.Window", tmp_path: Path) -> None:
-    from vaquero.engine import ScanResult
-
-    video, gone = touch(tmp_path / "b.mov"), tmp_path / "gone.mov"
-
-    w.trim(video)
-    assert "Trim needs a scan first" in w.status.text()
-
-    w.scan_matcher = object()  # type: ignore[assignment]
-    w.trim(video)
-    assert "Trim works on this scan's matched videos at the current threshold" in w.status.text()
-
-    w.results = [ScanResult(gone, "video", 0.7, 1, 3)]
-    w.trim(gone)
-    wait_until(lambda: not w.busy and "Failed" in w.status.text())
-    assert "no longer there" in w.status.text()
-    assert w.trimming == Path()  # a failed trim leaves the way open for the next
-
-
-def test_trim_waits_for_a_scan_still_checking_its_folders_and_for_a_trim_not_yet_reported(
-    w: "ui.Window", tmp_path: Path
-) -> None:
-    from vaquero.engine import ScanResult
-
-    video = touch(tmp_path / "b.mov")
-    w.scan_matcher = object()  # type: ignore[assignment]
-    w.results = [ScanResult(video, "video", 0.7, 1, 3)]
-
-    w.pending_check = object()  # Scan clicked, its folder check not back yet
-    w.trim(video)
-    assert not w.busy and "Trim after" in w.status.text()
-
-    w.pending_check, w.trimming = None, tmp_path / "a.mov"  # a trim ended, its result still queued
-    w.trim(video)
-    assert not w.busy and "Trim after" in w.status.text()
-
-
-def test_a_trim_runs_on_its_thread_and_reports_the_new_video(
-    w: "ui.Window", tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    import logging
-    import time
-
+def _clip(path: Path) -> Path:
     import cv2
     import numpy as np
 
-    from vaquero import trim
-
-    video = tmp_path / "clip.mp4"
-    out = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"mp4v"), 12, (64, 64))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    out = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 12, (64, 64))
     for i in range(36):
         out.write(np.full((64, 64, 3), 220 if 12 <= i < 24 else 20, np.uint8))
     out.release()
-    monkeypatch.setattr(trim, "_matches", lambda _m, frame, _t: frame.mean() > 100)
-    w.scan_matcher, w.scan_person = object(), "Anna"  # type: ignore[assignment]
+    return path
+
+
+def _round_up(w: "ui.Window", tmp_path: Path, trim_on: bool) -> tuple[Path, Path]:
     from vaquero.engine import ScanResult
 
-    w.results = [ScanResult(video, "video", 0.7, 1, 3)]
+    src, dest = tmp_path / "src", tmp_path / "dest"
+    dest.mkdir()
+    video, photo = _clip(src / "clip.mp4"), touch(src / "a.jpg")
+    w.scan_matcher, w.scan_person = object(), "Anna"  # type: ignore[assignment]
+    w.results = [ScanResult(video, "video", 0.7, 1, 3), ScanResult(photo, "image", 0.7, 1, 3)]
+    w.transfer_copy.setChecked(True)
+    w.trim_videos.setChecked(trim_on)
+    w._execute(tmp_path / "refs", src, dest)
+    wait_until(lambda: not w.busy and "DONE" in w.status.text())
+    return src, dest
 
+
+def test_round_up_trims_the_videos_it_placed(
+    w: "ui.Window", tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+
+    from vaquero import trim
+
+    monkeypatch.setattr(trim, "_matches", lambda _m, frame, _t: frame.mean() > 100)
     with caplog.at_level(logging.INFO, logger=ui.log.name):
-        w.trim(video)
-        assert w.busy and w.task == "a trim"
-        deadline = time.monotonic() + 30
-        # the job ends before its queued finished signal reaches the window
-        while (w.busy or "trimmed" not in w.status.text()) and time.monotonic() < deadline:
-            QApplication.processEvents()
-            time.sleep(0.02)
+        src, dest = _round_up(w, tmp_path, trim_on=True)
 
-    assert not w.busy
-    assert (tmp_path / "clip.Anna.mp4").is_file()
-    assert any(m.startswith("trim done: clip.mp4 · 1 stretch") for m in caplog.messages)
-    assert "trimmed clip.mp4" in w.status.text()
+    assert (dest / "clip.mp4").is_file() and (dest / "clip.Anna.mp4").is_file()
+    assert not (src / "clip.Anna.mp4").exists()  # trimmed beside the placed copy, not the original
+    assert any(m.startswith("trim done: 1 trimmed, 0 without Anna, 0 failed") for m in caplog.messages)
+    assert "copied 2" in w.status.text() and "trimmed 1 of 1 video" in w.status.text()
+
+
+def test_round_up_trims_nothing_with_trim_off(w: "ui.Window", tmp_path: Path) -> None:
+    _, dest = _round_up(w, tmp_path, trim_on=False)
+
+    assert sorted(p.name for p in dest.iterdir()) == ["a.jpg", "clip.mp4"]
+    assert "trimmed" not in w.status.text()
+
+
+def test_a_round_up_stopped_before_any_file_says_only_why(w: "ui.Window") -> None:
+    from vaquero.engine import TransferCounts
+
+    w.transfer_mode = Transfer.COPY
+    w._on_transfer_finished(TransferCounts(0, 0), False, "/Out has 1.0 GB free and the files need 9.0 GB; nothing was moved or copied")
+
+    assert "Stopped: /Out has 1.0 GB free" in w.status.text()
+    assert "copied 0" not in w.status.text()
+
+
+def test_a_video_that_cannot_be_trimmed_does_not_stop_the_rest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from vaquero import trim
+
+    monkeypatch.setattr(trim, "_matches", lambda _m, frame, _t: frame.mean() > 100)
+    good = _clip(tmp_path / "good.mp4")
+    job = ui.TrimWorker(object(), [tmp_path / "gone.mp4", good], "Anna", 0.35, trim.TrimOptions())  # type: ignore[arg-type]
+    got: list[object] = []
+    job.finished.connect(lambda counts, cancelled: got.append((counts, cancelled)))
+    job.run()
+
+    assert got == [(ui.TrimCounts(trimmed=1, empty=0, failed=1, total=2), False)]
+    assert (tmp_path / "good.Anna.mp4").is_file()
+
+
+def test_round_up_trims_only_videos_it_placed_and_not_twice(
+    w: "ui.Window", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vaquero import trim
+    from vaquero.engine import Outcome
+
+    monkeypatch.setattr(trim, "_matches", lambda _m, frame, _t: frame.mean() > 100)
+    src, dest = _round_up(w, tmp_path, trim_on=True)
+    assert (dest / "clip.Anna.mp4").is_file()
+
+    wait_until(lambda: w.job is None)
+    w.status.setText("")
+    w._execute(tmp_path / "refs", src, dest)  # the same matches again: already there
+    wait_until(lambda: w.job is None and "already there" in w.status.text())
+    assert "already there" in w.status.text()
+    assert sorted(p.name for p in dest.iterdir()) == ["a.jpg", "clip.Anna.mp4", "clip.mp4"]
+
+    job = ui.TransferWorker([], dest, w.journal, ui.Conflict.KEEP_BOTH, Transfer.MOVE)
+    placed = _clip(dest / "other.mp4")
+    job.outcomes = {src / "other.mp4": Outcome("failed: already there, the original could not be removed", str(placed))}
+    assert not w._trim_placed(job)
+
+
+def test_a_cancelled_round_up_trims_nothing(w: "ui.Window", tmp_path: Path) -> None:
+    from vaquero.engine import Outcome, TransferCounts
+
+    w.scan_matcher, w.scan_person, w.trim_after = object(), "Anna", True  # type: ignore[assignment]
+    w.transfer_mode = Transfer.COPY
+    job = ui.TransferWorker([], tmp_path, w.journal, ui.Conflict.KEEP_BOTH, Transfer.COPY)
+    job.outcomes = {tmp_path / "src" / "clip.mp4": Outcome("copied", str(_clip(tmp_path / "clip.mp4")))}
+    job.ended = True  # as its finished signal leaves it
+    w.job = job
+    w._on_transfer_finished(TransferCounts(1, 0), True, "")
+
+    assert not w.busy and "CANCELLED" in w.status.text()
+
+
+def test_a_failed_trim_pass_keeps_the_round_up_summary(w: "ui.Window") -> None:
+    from vaquero import trim
+
+    w.job = ui.TrimWorker(object(), [], "Anna", 0.35, trim.TrimOptions())  # type: ignore[arg-type]
+    w.round_up_summary = "copied 2, 0 failed"
+    w._on_failed("boom")
+
+    assert "copied 2, 0 failed; trim boom" in w.status.text()

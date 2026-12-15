@@ -20,6 +20,7 @@ from collections.abc import Callable
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 
 from PySide6.QtCore import (
     QLockFile,
@@ -71,8 +72,10 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QGridLayout,
+    QAbstractItemView,
     QGroupBox,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QMainWindow,
@@ -81,6 +84,9 @@ from PySide6.QtWidgets import (
     QPushButton,
     QRadioButton,
     QSpinBox,
+    QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
     QTextBrowser,
     QToolTip,
     QToolButton,
@@ -209,6 +215,8 @@ that many frames spread evenly through it. More frames catch a person who appear
 <ul>
 <li><span class="term">Move</span> or <span class="term">Copy</span>: what Round up does with the matches. Move takes
 them out of the scanned folder; Copy leaves the originals where they are.</li>
+<li><span class="term">Trim to the person</span>: Round up also cuts each matched MOV, MP4 or M4V down to the
+scenes with the person, saved beside the moved or copied video. See <b>Trim</b> below.</li>
 <li><span class="term">Name exists</span>: what happens when the destination already has a file with the same name.
 <i>Keep both</i> adds the new file with a number (<code>IMG_1 2.png</code>); a file already there byte for byte
 is not copied again, and a move only removes the original.
@@ -219,21 +227,22 @@ share without one) is kept, and the new file numbered.</li>
 <h3>Buttons</h3>
 <ul>
 <li><span class="term">Scan</span>: checks every file and lists the matches. Moves nothing.</li>
-<li><span class="term">Cancel</span>: stops a scan, move, copy or trim after the current file, once you confirm.</li>
+<li><span class="term">Cancel</span>: stops a scan, move or copy after the current file, or a trim at once, once you confirm.</li>
 <li><span class="term">Round up</span>: moves or copies the matches to the destination, per <b>Move</b> / <b>Copy</b>.</li>
 <li><span class="term">Quit</span>: closes Vaquero. With a scan, move, copy, trim or download running, it asks first, then stops
 it after the current file. A model or update download picks up where it stopped the next time.</li>
 </ul>
 
 <h3>Trim</h3>
-<p>A matched MOV, MP4 or M4V video ends its log line with <b>Trim</b>; right-clicking its name offers
-<b>Trim to Person</b>. Either cuts the video down to the stretches where the person is on screen, with frames that show
-them alongside others kept. The new video is saved, by default beside the original, as <code>name.&lt;reference folder&gt;.mp4</code>,
-at the highest quality Apple's encoder offers; the original is left as it is, and the new video keeps its capture date.
-Trim uses the scan's reference photos and the current match threshold. By default it looks at one frame a second
-through the whole video, then six a second around each sighting, so a long video takes a few minutes. Cancel stops it and writes
-nothing. <b>Vaquero &gt; Settings</b> sets the format (HEVC or H.264), how often the whole video is checked, a margin
-kept around each stretch, and whether the new video goes beside the original or into the destination folder. <a href="{trim_url}">More on the website</a>, with screenshots.</p>
+<p>With <b>Trim to the person</b> on, Round up places the matches, then trims each matched MOV, MP4 or M4V it placed,
+one after another: the video is cut down to the stretches where the person is on screen, with frames that show them
+alongside others kept. The new video is saved beside the placed one in the destination as
+<code>name.&lt;reference folder&gt;.mp4</code>, at the highest quality Apple's encoder offers; the placed video is left
+as it is, and the new video keeps its capture date. Trim uses the scan's reference photos and the current match
+threshold. By default it looks at one frame a second through the whole video, then six a second around each sighting,
+so a long video takes a few minutes. Cancel stops the pass, and the video being trimmed gets nothing written.
+<b>Vaquero &gt; Settings</b> sets the format (HEVC or H.264), how often the whole video is checked and a margin kept
+around each stretch. Undo leaves trimmed videos in place. <a href="{trim_url}">More on the website</a>, with screenshots.</p>
 
 <h3>Undo</h3>
 <p><b>Edit &gt; Undo</b> (<b>⌘Z</b>) reverses the last copy or move: moved files go back to where they were, copies go to
@@ -253,8 +262,10 @@ menu opens on the job's progress bar and time left, with Cancel, Scan, Undo and 
 <h3>Reading the results</h3>
 <p>Above the log, <b>Scanned</b> counts files done and <b>Matches found</b> counts matches so far, in amber.
 The line ends with <b>DONE</b> or <b>CANCELLED</b>.</p>
-<p>The log is split into sections: <b>Setup</b>, <b>References</b>, <b>Scanning</b>, <b>Matches</b>,
-<b>Result</b>, then <b>Move</b> or <b>Copy</b>, and <b>Trim</b>. Click a file or folder name in the log to open it, Option-click to show it in the
+<p><b>Matches</b> lists each match with its result, score, refs, kind and file, best first. Click a column to sort by
+it. Double-click a match to open it, or right-click it to show it in the Finder or copy its path.</p>
+<p>The log is split into sections: <b>Setup</b>, <b>References</b>, <b>Scanning</b>, <b>Result</b>, then
+<b>Move</b> or <b>Copy</b>, and <b>Trim</b>. Click a file or folder name in the log to open it, Option-click to show it in the
 Finder, or right-click it to copy its path. Hover over a name for its full path.</p>
 <p>Each reference photo shows <code>kept</code> and how closely its face matches the other reference photos.
 One showing a different person is dropped, with a warning.</p>
@@ -289,40 +300,101 @@ class LogView(QTextBrowser):
     its path."""
 
     reveal_requested = Signal(QUrl)
-    trim_requested = Signal(Path)
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.trimmable: Callable[[Path], bool] = lambda _: False  # the window's matched videos
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:  # noqa: N802 (Qt override)
         self.link_menu(event.pos()).exec(event.globalPos())
 
     def link_menu(self, pos: QPoint) -> QMenu:
-        """The right-click menu at pos: Open, Show in Finder and Copy Path above the usual items on a link, plus
-        Trim to Person on a video; a Trim link offers only that."""
+        """The right-click menu at pos: Open, Show in Finder and Copy Path above the usual items on a link."""
         href = self.anchorAt(pos)
         menu = self.createStandardContextMenu(pos)
         first = menu.actions()[0] if menu.actions() else None
-        if (video := trim_target(href)) is not None:
-            action = QAction("Trim to Person", menu)
-            action.triggered.connect(lambda: self.trim_requested.emit(video))
-            menu.insertAction(first, action)
-            menu.insertSeparator(first)
-        elif href:
+        if href:
             url = QUrl(href)
-            items = [
-                ("Open", lambda: self.anchorClicked.emit(url)),
-                ("Show in Finder", lambda: self.reveal_requested.emit(url)),
-                ("Copy Path", lambda: QApplication.clipboard().setText(url.toLocalFile())),
-            ]
-            if self.trimmable(Path(url.toLocalFile())):
-                items.append(("Trim to Person", lambda: self.trim_requested.emit(Path(url.toLocalFile()))))
-            for text, slot in items:
+            for text, slot in file_actions(url, self.anchorClicked.emit, self.reveal_requested.emit):
                 action = QAction(text, menu)
                 action.triggered.connect(slot)
                 menu.insertAction(first, action)
             menu.insertSeparator(first)
+        return menu
+
+
+def file_actions(url: QUrl, open_: Callable[[QUrl], None], reveal: Callable[[QUrl], None]) -> list[tuple[str, Callable[[], None]]]:
+    return [
+        ("Open", lambda: open_(url)),
+        ("Show in Finder", lambda: reveal(url)),
+        ("Copy Path", lambda: QApplication.clipboard().setText(url.toLocalFile())),
+    ]
+
+
+SORT_ROLE = Qt.ItemDataRole.UserRole
+PATH_ROLE = Qt.ItemDataRole.UserRole + 1
+
+
+class _Cell(QTableWidgetItem):
+    """A cell that sorts by its SORT_ROLE value when it has one, so 3/29 sorts below 28/29."""
+
+    def __lt__(self, other: QTableWidgetItem) -> bool:
+        a, b = self.data(SORT_ROLE), other.data(SORT_ROLE)
+        # the text compare is done here: QTableWidgetItem.__lt__ dispatches back to this override
+        return a < b if a is not None and b is not None else self.text() < other.text()
+
+
+class MatchList(QTableWidget):
+    """The scan's matches, best first, sortable by any column. Double-click opens a file; right-click offers
+    Open, Show in Finder and Copy Path."""
+
+    open_requested = Signal(QUrl)
+    reveal_requested = Signal(QUrl)
+    COLUMNS = ("Result", "Score", "Refs", "Kind", "File")
+
+    def __init__(self) -> None:
+        super().__init__(0, len(self.COLUMNS))
+        self.setHorizontalHeaderLabels(self.COLUMNS)
+        self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.verticalHeader().hide()
+        self.setShowGrid(False)
+        self.setWordWrap(False)
+        header = self.horizontalHeader()
+        for col in range(len(self.COLUMNS) - 1):
+            header.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        header.setStretchLastSection(True)
+        self.setSortingEnabled(True)
+        self.sortByColumn(1, Qt.SortOrder.DescendingOrder)
+        self.itemDoubleClicked.connect(lambda item: self.open_requested.emit(self.url_at(item.row())))
+
+    def url_at(self, row: int) -> QUrl:
+        return QUrl.fromLocalFile(self.item(row, len(self.COLUMNS) - 1).data(PATH_ROLE))
+
+    def show_matches(self, matches: list[ScanResult], threshold: float, refs: int, root: Path | None) -> None:
+        sorting = self.horizontalHeader().sortIndicatorSection(), self.horizontalHeader().sortIndicatorOrder()
+        self.setSortingEnabled(False)  # rows filled while sorting would move under the loop
+        self.setRowCount(len(matches))
+        for row, r in enumerate(matches):
+            kind = verdict(r, threshold)
+            shown = str(r.path.relative_to(root)) if root and r.path.is_relative_to(root) else str(r.path)
+            cells = ((kind, None), (f"{r.score:.3f}", r.score), (f"{r.agree}/{refs}", r.agree), (r.kind, None), (shown, None))
+            for col, (text, key) in enumerate(cells):
+                item = _Cell(text)
+                if key is not None:
+                    item.setData(SORT_ROLE, key)
+                self.setItem(row, col, item)
+            self.item(row, 0).setForeground(QColor(LEVEL_COLORS[logging.WARNING] if kind == "review" else MATCH_COLOR))
+            file = self.item(row, len(cells) - 1)
+            file.setData(PATH_ROLE, str(r.path))
+            file.setToolTip(str(r.path))
+        self.setSortingEnabled(True)
+        self.sortByColumn(*sorting)
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:  # noqa: N802 (Qt override)
+        if (row := self.rowAt(event.pos().y())) >= 0:
+            self.row_menu(row).exec(event.globalPos())
+
+    def row_menu(self, row: int) -> QMenu:
+        menu = QMenu(self)
+        for text, slot in file_actions(self.url_at(row), self.open_requested.emit, self.reveal_requested.emit):
+            menu.addAction(text).triggered.connect(slot)
         return menu
 
 
@@ -349,16 +421,6 @@ QUEUED = Qt.ConnectionType.QueuedConnection
 
 BAR_CELLS = 30
 BUFFALO_URL = QUrl("vaquero:buffalo")
-TRIM_PREFIX = "vaquero:trim:"
-
-
-def trim_href(path: Path) -> str:
-    return TRIM_PREFIX + QUrl.fromLocalFile(str(path)).toString(QUrl.ComponentFormattingOption.FullyEncoded)
-
-
-def trim_target(href: str) -> Path | None:
-    """The video a Trim link in the log points at, None for any other link."""
-    return Path(QUrl(href[len(TRIM_PREFIX):]).toLocalFile()) if href.startswith(TRIM_PREFIX) else None
 
 
 def cocoa() -> bool:
@@ -443,9 +505,6 @@ def colorize(record: logging.LogRecord) -> str:
         body = f'<b style="color:{DONE_COLOR}">{text}</b>'
     else:
         body = text
-    if (video := getattr(record, "trim", None)) is not None:
-        href = html.escape(trim_href(video), quote=True)
-        body += f' <span style="color:{TIME_COLOR}">·</span> <a href="{href}" style="color:{theme.SIGNAL}">Trim</a>'
     return f'<span style="color:{TIME_COLOR}">{stamp}</span>&nbsp; {body}'
 
 
@@ -724,36 +783,65 @@ class UndoWorker(Job):
             self._emit_end(self.failed, logs.describe(e))
 
 
+class TrimCounts(NamedTuple):
+    trimmed: int
+    empty: int  # no frame showed the person: nothing written
+    failed: int
+    total: int
+
+
 class TrimWorker(Job):
-    progress = Signal(int, int)  # per mille done, 1000
-    finished = Signal(object, bool)  # (new file, stretches) or None when no frame matched; cancelled
+    """Round up's trim pass: each video cut down to the person, one after another, saved beside it."""
+
+    progress = Signal(int, int)  # per mille of the whole pass, 1000
+    finished = Signal(object, bool)  # TrimCounts, cancelled
     failed = Signal(str)
 
-    def __init__(self, matcher: FaceMatcher, video: Path, person: str, threshold: float, options: TrimOptions) -> None:
+    def __init__(self, matcher: FaceMatcher, videos: list[Path], person: str, threshold: float, options: TrimOptions) -> None:
         super().__init__()
-        self.matcher, self.video, self.person, self.threshold, self.options = matcher, video, person, threshold, options
+        self.matcher, self.videos, self.person, self.threshold, self.options = matcher, videos, person, threshold, options
         self._cancel = False
 
     def cancel(self) -> None:
         self._cancel = True
 
     def run(self) -> None:
+        trimmed = empty = failed = 0
+        n = len(self.videos)
         try:
-            # on this thread: a stat on a share that stopped answering can hang for a minute
-            if drive := logs.missing_volume(self.video):
-                raise OSError(f"{self.video.name} is on {drive}, which is not connected")
-            if not self.video.is_file():
-                raise FileNotFoundError(f"no longer there: {self.video}")
-            result = trim_video(
-                self.matcher, self.video, self.person, self.threshold,
-                lambda f: self.progress.emit(round(f * 1000), 1000), lambda: self._cancel, self.options,
-            )
-            self._emit_end(self.finished, result, False)
-        except TrimCancelled:
-            self._emit_end(self.finished, None, True)
+            for i, video in enumerate(self.videos):
+                if self._cancel:
+                    break
+                link = {"link": video, "link_text": video.name}
+                log.info("trimming %s, %d of %d", video.name, i + 1, n, extra=link)
+                try:
+                    result = trim_video(
+                        self.matcher, video, self.person, self.threshold,
+                        lambda f, i=i: self.progress.emit(round((i + f) / n * 1000), 1000), lambda: self._cancel, self.options,
+                    )
+                except TrimCancelled:
+                    break
+                except Exception as e:  # one video that cannot be trimmed must not stop the rest
+                    log.error("trim of %s failed: %s", video.name, logs.describe(e), extra=link)
+                    failed += 1
+                    continue
+                if result is None:
+                    log.warning("no frame of %s shows %s, nothing written", video.name, self.person, extra=link)
+                    empty += 1
+                    continue
+                dst, keep = result
+                length = sum(b - a for a, b in keep)
+                log.info("trimmed to %s, %s · %s", clock(length), plural(len(keep), "stretch"), dst.name,
+                         extra={"link": dst, "link_text": dst.name})
+                trimmed += 1
+            self._emit_end(self.finished, TrimCounts(trimmed, empty, failed, n), self._cancel)
         except Exception as e:  # surfaced in the UI and log, the worker thread must not die silently
             log.error("trim stopped: %s", logs.describe(e), exc_info=True)
             self._emit_end(self.failed, logs.describe(e))
+
+
+def clock(seconds: float) -> str:
+    return f"{int(seconds // 60)}:{seconds % 60:04.1f}"
 
 
 class TaskWorker(Job):
@@ -833,7 +921,9 @@ class Window(QMainWindow):
         self.scan_report: Path | None = None  # the newest scan's CSV, which each copy or move adds its dispositions to
         self.scan_matcher: FaceMatcher | None = None  # the newest scan's model and references, for Trim
         self.scan_person = ""  # its reference folder's name, for the trimmed file's name
-        self.trimming = Path()  # the video a running trim works on
+        self.scan_refs = 0  # reference photos the newest scan kept
+        self.trim_after = False  # the Round up running now trims the videos it placed
+        self.round_up_summary = ""  # its copy or move summary, shown with the trim pass's
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -944,6 +1034,11 @@ class Window(QMainWindow):
         transfer_row.addStretch()
         out_form.addRow("Matches", transfer_row)
         out_form.addRow("Name exists", self.conflict)
+        self.trim_videos = QCheckBox("Trim to the person")
+        self.trim_videos.setToolTip("Round up cuts each matched MOV, MP4 or M4V down to the scenes with the person, saved beside it")
+        self.trim_videos.setChecked(self.settings.value("trim_on_round_up", False, type=bool))
+        self.trim_videos.toggled.connect(lambda on: self.settings.setValue("trim_on_round_up", on))
+        out_form.addRow("Videos", self.trim_videos)
         settings_row = QHBoxLayout()
         settings_row.addWidget(scan_box, 3)
         settings_row.addWidget(out_box, 2)
@@ -979,6 +1074,13 @@ class Window(QMainWindow):
         outer.addLayout(status_row)
         self.live_found = 0
 
+        matches_box = QGroupBox("Matches")
+        matches_layout = QVBoxLayout(matches_box)
+        self.match_list = MatchList()
+        self.match_list.open_requested.connect(self._open_link)
+        self.match_list.reveal_requested.connect(lambda url: self._open_link(url, reveal=True))
+        self.match_list.setMinimumHeight(140)
+        matches_layout.addWidget(self.match_list)
         log_box = QGroupBox("Log")
         log_layout = QVBoxLayout(log_box)
         self.log_view = LogView()
@@ -986,12 +1088,17 @@ class Window(QMainWindow):
         self.log_view.anchorClicked.connect(self._open_link)
         self.log_view.reveal_requested.connect(lambda url: self._open_link(url, reveal=True))
         self.log_view.highlighted.connect(self._hover_link)
-        self.log_view.trim_requested.connect(self.trim)
-        self.log_view.trimmable = lambda p: any(r.path == p and r.kind == "video" and can_trim(p) for r in self._matches())
         self.log_view.document().setMaximumBlockCount(5000)
-        self.log_view.setMinimumHeight(300)
+        self.log_view.setMinimumHeight(140)
         log_layout.addWidget(self.log_view)
-        outer.addWidget(log_box, 1)
+        self.split = QSplitter(Qt.Orientation.Vertical)
+        self.split.setChildrenCollapsible(False)
+        self.split.addWidget(matches_box)
+        self.split.addWidget(log_box)
+        if split := self.settings.value("split"):
+            self.split.restoreState(split)
+        self.split.splitterMoved.connect(lambda *_: self.settings.setValue("split", self.split.saveState()))
+        outer.addWidget(self.split, 1)
 
         bottom = QHBoxLayout()
         bottom.setContentsMargins(0, 8, 0, 0)  # room between the log and Quit
@@ -1077,6 +1184,7 @@ class Window(QMainWindow):
 
     def _update_match_count(self) -> None:
         self.settings.setValue("threshold", self.threshold.value())
+        self.match_list.show_matches(self._matches(), self.threshold.value(), self.scan_refs, self.scan_root)
         if self.results:
             m = self._matches()
             self._show_found(len(m))
@@ -1623,6 +1731,7 @@ class Window(QMainWindow):
         if pack is None:
             return
         self.results = []
+        self.match_list.setRowCount(0)
         stamp = f"{datetime.now():%Y%m%d-%H%M%S}"
         LOG_DIR.mkdir(parents=True, exist_ok=True)
         self._start_log(LOG_DIR / f"vaquero-{stamp}.log")
@@ -1722,20 +1831,13 @@ class Window(QMainWindow):
 
     def _on_finished(self, results: list[ScanResult], cancelled: bool, refs: int, stopped: str) -> None:
         self.results = results
+        self.scan_refs = refs
         if isinstance(self.job, ScanWorker):
             self.scan_matcher = self.job.matcher
         self._set_busy(False)
         self._update_match_count()
         matches = self._matches()
         review = sum(r.score < REVIEW_BELOW for r in matches)
-        section(f"Matches ({len(matches)})")
-        for r in sorted(matches, key=lambda r: -r.score):
-            kind = verdict(r, self.threshold.value())
-            shown = str(r.path.relative_to(self.scan_root)) if self.scan_root and r.path.is_relative_to(self.scan_root) else str(r.path)
-            link = {"link": r.path, "link_text": shown}
-            if r.kind == "video" and can_trim(r.path):
-                link["trim"] = r.path
-            log.info("%s %.3f · refs %d/%d · %s", kind, r.score, r.agree, refs, shown, extra=link)
         section("Result")
         videos = sum(r.kind == "video" for r in matches)
         log.info(
@@ -1743,8 +1845,6 @@ class Window(QMainWindow):
             len(matches), plural(len(matches) - videos, "photo"), plural(videos, "video"), len(results),
             " (cancelled)" if cancelled else "",
         )
-        if any(r.kind == "video" and can_trim(r.path) for r in matches):
-            log.info("Trim on a video line cuts it down to the person")
         if stopped:
             log.error("scan stopped early: %s; the %d files scanned before that are listed", stopped, len(results))
         if review:
@@ -1781,7 +1881,8 @@ class Window(QMainWindow):
             self.results = [r for r in self.results if r.path not in self.job.moved]
 
     def _on_failed(self, msg: str) -> None:
-        self.trimming = Path()
+        if isinstance(self.job, TrimWorker) and self.round_up_summary:
+            msg = f"{self.round_up_summary}; trim {msg}"
         self._record_dispositions()
         self._drop_moved()
         self._set_busy(False)
@@ -1827,60 +1928,46 @@ class Window(QMainWindow):
         )
         job = TransferWorker([r.path for r in matches], dest, self.journal, conflict, mode)
         self.transfer_mode = mode
+        self.trim_after = self.trim_videos.isChecked()
         job.progress.connect(self._on_transfer_progress, QUEUED)
         job.finished.connect(self._on_transfer_finished, QUEUED)
         self._run(job, f"a {mode.value}")
 
-    def trim(self, video: Path) -> None:
-        """Cut video down to the stretches with the newest scan's person, saved beside it."""
-        if self.busy or self.pending_check is not None or self.trimming != Path():  # incl. a scan's folder check
-            self.status.setText(f"Trim after {html.escape(self.task or 'the running job')} ends")
-            return
-        if self.scan_matcher is None:
-            self.status.setText("Trim needs a scan first")
-            return
-        if not self.log_view.trimmable(video):  # a link left from an earlier scan or threshold
-            self.status.setText("Trim works on this scan's matched videos at the current threshold")
-            return
-        options = trim_options(self.settings, self.dest.text())
+    def _trim_placed(self, job: TransferWorker) -> bool:
+        """Start Round up's trim pass on the videos it just placed; False when there are none to trim."""
+        videos = [
+            Path(o.dst) for src, o in job.outcomes.items()
+            if o.dst and can_trim(src) and not o.disposition.startswith(("failed", "already there"))
+        ]
+        if not videos or self.scan_matcher is None:
+            return False
+        options = trim_options(self.settings)
         section("Trim")
-        log.info("trimming %s to %s, threshold %.2f", video.name, self.scan_person, self.threshold.value(),
-                 extra={"link": video, "link_text": video.name})
-        where = options.folder or video.parent
         log.info(
-            "%s, %s search, margin %s, saved in %s", options.format.name, options.search.value,
-            f"{options.margin:g} s" if options.margin else "none", where, extra={"link": where, "link_text": str(where)},
+            "%s to %s, threshold %.2f, %s, %s search, margin %s", plural(len(videos), "video"), self.scan_person,
+            self.threshold.value(), options.format.name, options.search.value,
+            f"{options.margin:g} s" if options.margin else "none",
         )
-        job = TrimWorker(self.scan_matcher, video, self.scan_person, self.threshold.value(), options)
-        job.progress.connect(self._on_trim_progress, QUEUED)
-        job.finished.connect(self._on_trim_finished, QUEUED)
-        self.trimming = video
-        self._run(job, "a trim")
-        self.status.setText(f"Trimming {html.escape(video.name)}")
+        trims = TrimWorker(self.scan_matcher, videos, self.scan_person, self.threshold.value(), options)
+        trims.progress.connect(self._on_trim_progress, QUEUED)
+        trims.finished.connect(self._on_trim_finished, QUEUED)
+        self._run(trims, "a trim")
+        return True
 
     def _on_trim_progress(self, done: int, total: int) -> None:
-        self.status.setText(f"Trimming {html.escape(self.trimming.name)} {status_value(f'{done // 10}%')}")
-        self._log_progress("trim", done, total, self.trimming.name)
+        self.status.setText(f"Trimming {status_value(f'{done // 10}%')}")
+        self._log_progress("trim", done, total, "videos")
 
-    def _on_trim_finished(self, result: tuple[Path, list[tuple[float, float]]] | None, cancelled: bool) -> None:
+    def _on_trim_finished(self, counts: TrimCounts, cancelled: bool) -> None:
         self._set_busy(False)
-        name = self.trimming.name
-        self.trimming = Path()  # free for the next trim only once this one is reported
-        if cancelled:
-            log.warning("trim cancelled, nothing written")
-            self._done(f"trim of {name} stopped, nothing written", cancelled=True, short=f"Trim of {name}")
-            return
-        if result is None:
-            log.warning("no frame of %s shows %s at threshold %.2f, nothing written", name, self.scan_person,
-                        self.threshold.value())
-            self._done(f"{name}: no frame shows {self.scan_person}, nothing written", short=f"Nothing to trim in {name}")
-            return
-        dst, keep = result
-        length = sum(b - a for a, b in keep)
-        clock = f"{int(length // 60)}:{length % 60:04.1f}"
-        log.info("trim done: %s · %s, %s · %s", name, plural(len(keep), "stretch"), clock, dst.name,
-                 extra={"link": dst, "link_text": dst.name})
-        self._done(f"trimmed {name} to {clock} in {dst.name}", short=f"Trimmed {name}")
+        log.info(
+            "trim done: %d trimmed, %d without %s, %d failed%s", counts.trimmed, counts.empty, self.scan_person,
+            counts.failed, " (cancelled)" if cancelled else "",
+        )
+        summary = f"trimmed {counts.trimmed} of {plural(counts.total, 'video')}" + (
+            f", {counts.empty} without {self.scan_person}" if counts.empty else ""
+        ) + (f", {counts.failed} failed" if counts.failed else "")
+        self._done(f"{self.round_up_summary}; {summary}", cancelled, short=f"Trimmed {plural(counts.trimmed, 'video')}")
 
     def _on_listing(self, found: int) -> None:
         self.status.setText(f"Listing files {status_value(f'{found:,} found')}")
@@ -1912,14 +1999,20 @@ class Window(QMainWindow):
                 plural(counts.kept, "existing file"),
             )
         self._record_dispositions()
+        job = self.job
         self._drop_moved()
         self._set_busy(False)
         self._update_match_count()
         summary = f"{verb} {counts.done}{there}, {counts.failed} failed. Undo list in {self.journal.name}"
         short = f"{verb.capitalize()} {plural(counts.done, 'file')}" + (f", {counts.failed:,} failed" if counts.failed else "")
-        self._done(
-            f"Stopped: {stopped}. {summary}" if stopped else summary, cancelled, f"Stopped: {short}" if stopped else short
-        )
+        if stopped:
+            moved_any = counts.done or counts.failed or counts.skipped or counts.already
+            self._done(f"Stopped: {stopped}. {summary}" if moved_any else f"Stopped: {stopped}", cancelled, f"Stopped: {short}")
+            return
+        self.round_up_summary = summary
+        if self.trim_after and not cancelled and isinstance(job, TransferWorker) and self._trim_placed(job):
+            return  # the trim pass reports both when it ends
+        self._done(summary, cancelled, short)
 
     def _new_block(self, top: int = 0, bottom: int = 0) -> QTextCursor:
         """A cursor in a fresh block at the end of the log, with the given spacing."""
@@ -1992,9 +2085,6 @@ class Window(QMainWindow):
     def _open_link(self, url: QUrl, reveal: bool = False) -> None:
         """A file opens in its app and a folder in the Finder; with Option held, or reveal, the Finder shows where
         it is instead. Something no longer there points at the nearest folder that is."""
-        if (video := trim_target(url.toString())) is not None:
-            self.trim(video)
-            return
         path = Path(url.toLocalFile())
         reveal = reveal or bool(QApplication.keyboardModifiers() & Qt.KeyboardModifier.AltModifier)
         if not path.exists():
@@ -2015,9 +2105,6 @@ class Window(QMainWindow):
         """The full path of a hovered link, since the log shows names relative to the scanned folder."""
         if url.isEmpty():
             QToolTip.hideText()
-            return
-        if (video := trim_target(url.toString())) is not None:
-            QToolTip.showText(QCursor.pos(), f"Trim {video.name} to the person", self.log_view)
             return
         QToolTip.showText(QCursor.pos(), f"{url.toLocalFile()}\nClick to open, Option-click to show in Finder", self.log_view)
 

@@ -1,5 +1,5 @@
 """Renders the screenshots into docs/screenshots from the real window at 2x, fed with sample data: stills as
-PNG (results, the log's right-click menu with and without Trim, a finished trim, help, settings and its Trim section,
+PNG (results, the log's right-click menu, a finished trim, help, settings and its Trim section,
 the Undo confirmation), and the runs that show progress (first launch, a scan, a scan through to a copy, a trim) as
 animated WebP. The menu bar ones come from the real menu bar:
 scripts/menubar_screenshots.py.
@@ -104,9 +104,9 @@ def popup(menu_image: Image.Image) -> tuple[Image.Image, Image.Image]:
     return panel, shadow.filter(ImageFilter.GaussianBlur(18))
 
 
-def log_menu_shot(w: ui.Window, name: str, match: str = SAMPLE[0][0], active: str = "Open") -> None:
-    """The window with the log's right-click menu open on a match, the pointer on active, as the app draws it."""
-    cursor = w.log_view.document().find(match)
+def log_menu_shot(w: ui.Window, name: str, link: str = REF_PHOTOS[0][0], active: str = "Open") -> None:
+    """The window with the log's right-click menu open on a link, the pointer on active, as the app draws it."""
+    cursor = w.log_view.document().find(link)
     rect = w.log_view.cursorRect(cursor)
     at = QPoint(rect.left() - 40, rect.center().y())
     menu = w.log_view.link_menu(at)
@@ -258,19 +258,17 @@ def animate(w: ui.Window) -> None:
 
 
 def trim_run(w: ui.Window) -> None:
-    """A trim of the sample video, from its first progress to its done line."""
+    """Round up's trim of the sample video, from its first progress to its done line."""
     video = SOURCE / VIDEO
     trimmed = video.with_name(f"{video.stem}.{REFS.name}.mp4")
     w.scan_person = REFS.name
     w.progress_line = None
     w.resize(w.width(), 1050)
     ui.section("Trim")
-    ui.log.info("trimming %s to %s, threshold %.2f", video.name, REFS.name, w.threshold.value(),
-                extra={"link": video, "link_text": video.name})
-    ui.log.info("HEVC, standard search, margin none, saved in %s", video.parent,
-                extra={"link": video.parent, "link_text": str(video.parent)})
+    ui.log.info("1 video to %s, threshold %.2f, HEVC, standard search, margin none", REFS.name, w.threshold.value())
+    ui.log.info("trimming %s, 1 of 1", video.name, extra={"link": video, "link_text": video.name})
     QApplication.processEvents()
-    w.trimming = video
+    w.round_up_summary = f"copied {len(SAMPLE)}, 0 failed. Undo list in {w.journal.name}"
     w._set_busy(True)
     rec = Recorder(w)
     for step in range(31):
@@ -278,7 +276,10 @@ def trim_run(w: ui.Window) -> None:
         w._on_trim_progress(step * 1000 // 30, 1000)
         w.log_view.verticalScrollBar().setValue(w.log_view.verticalScrollBar().maximum())
         rec.snap(120)
-    w._on_trim_finished((trimmed, [(4.2, 11.8), (19.0, 26.4), (41.5, 52.3)]), False)
+    keep = [(4.2, 11.8), (19.0, 26.4), (41.5, 52.3)]
+    ui.log.info("trimmed to %s, %s · %s", ui.clock(sum(b - a for a, b in keep)), ui.plural(len(keep), "stretch"), trimmed.name,
+                extra={"link": trimmed, "link_text": trimmed.name})
+    w._on_trim_finished(ui.TrimCounts(1, 0, 0, 1), False)
     w.log_view.verticalScrollBar().setValue(w.log_view.verticalScrollBar().maximum())
     rec.snap()
     rec.save("trimming.webp")
@@ -314,7 +315,6 @@ def main() -> None:
         w.log_view.verticalScrollBar().setValue(0)
         grab(qa, w, "results.png")
         log_menu_shot(w, "log-menu.png")
-        log_menu_shot(w, "trim-menu.png", VIDEO, "Trim to Person")
         trim_run(w)
 
         w.resize(w.width(), w.sizeHint().height())

@@ -72,28 +72,26 @@ def test_header_icon_sweeps_until_stopped() -> None:
     assert not moving.timer.isActive()
 
 
-def test_trim_options_default_to_hevc_standard_no_margin_beside_the_original(tmp_path: Path) -> None:
+def test_trim_options_default_to_hevc_standard_no_margin(tmp_path: Path) -> None:
     from vaquero.settings import trim_options
     from vaquero.trim import Format, Search, TrimOptions
 
-    assert trim_options(_ini(tmp_path / "s.ini"), "/Volumes/Out") == TrimOptions(Format.HEVC, Search.STANDARD, 0.0, None)
+    assert trim_options(_ini(tmp_path / "s.ini")) == TrimOptions(Format.HEVC, Search.STANDARD, 0.0, None)
 
 
 def test_trim_options_read_what_settings_stored(tmp_path: Path) -> None:
-    from vaquero.settings import TRIM_FORMAT_KEY, TRIM_MARGIN_KEY, TRIM_SEARCH_KEY, TRIM_TO_DEST_KEY, trim_options
+    from vaquero.settings import TRIM_FORMAT_KEY, TRIM_MARGIN_KEY, TRIM_SEARCH_KEY, trim_options
     from vaquero.trim import Format, Search
 
     s = _ini(tmp_path / "s.ini")
     s.setValue(TRIM_FORMAT_KEY, "h264")
     s.setValue(TRIM_SEARCH_KEY, "thorough")
     s.setValue(TRIM_MARGIN_KEY, 0.5)
-    s.setValue(TRIM_TO_DEST_KEY, True)
     s.sync()
 
-    got = trim_options(_ini(tmp_path / "s.ini"), "/Volumes/Out")
+    got = trim_options(_ini(tmp_path / "s.ini"))
 
-    assert (got.format, got.search, got.margin, got.folder) == (Format.H264, Search.THOROUGH, 0.5, Path("/Volumes/Out"))
-    assert trim_options(s, "  ").folder is None  # no destination set: beside the original
+    assert (got.format, got.search, got.margin, got.folder) == (Format.H264, Search.THOROUGH, 0.5, None)
 
 
 def test_trim_options_ignore_values_they_do_not_know(tmp_path: Path) -> None:
@@ -105,7 +103,7 @@ def test_trim_options_ignore_values_they_do_not_know(tmp_path: Path) -> None:
     s.setValue(TRIM_SEARCH_KEY, "1")
     s.setValue(TRIM_MARGIN_KEY, 7)
 
-    assert trim_options(s, "") == TrimOptions()
+    assert trim_options(s) == TrimOptions()
 
 
 def test_the_trim_settings_save_what_is_picked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -124,11 +122,10 @@ def test_the_trim_settings_save_what_is_picked(tmp_path: Path, monkeypatch: pyte
         dialog.trim_format.setCurrentIndex(dialog.trim_format.findData("h264"))
         dialog.trim_search.setCurrentIndex(dialog.trim_search.findData("fast"))
         dialog.trim_margin.setCurrentIndex(dialog.trim_margin.findData(1.0))
-        dialog.trim_place.setCurrentIndex(dialog.trim_place.findData(True))
 
-        got = trim_options(window.settings, str(tmp_path / "out"))
+        got = trim_options(window.settings)
 
-        assert (got.format, got.search, got.margin, got.folder) == (Format.H264, Search.FAST, 1.0, tmp_path / "out")
+        assert (got.format, got.search, got.margin) == (Format.H264, Search.FAST, 1.0)
         assert SettingsDialog(window).trim_search.currentData() == "fast"  # reopened, it shows the saved choice
     finally:
         window.status_item.timer.stop()

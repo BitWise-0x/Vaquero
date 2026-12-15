@@ -50,7 +50,6 @@ KEEP_SCANS_KEY = "scan_logs_kept"
 TRIM_FORMAT_KEY = "trim_format"
 TRIM_SEARCH_KEY = "trim_search"
 TRIM_MARGIN_KEY = "trim_margin"
-TRIM_TO_DEST_KEY = "trim_to_destination"
 TRIM_URL = "https://vaquero.bitwise0x.com/docs/trim/"
 
 # label, stored value; the first is the default
@@ -61,20 +60,17 @@ TRIM_SEARCHES = (
     ("Thorough: a frame every half second", Search.THOROUGH.value),
 )
 TRIM_MARGINS = (("None, cut tight", 0.0), ("Half a second", 0.5), ("One second", 1.0))
-TRIM_PLACES = (("Beside the original video", False), ("In the destination folder", True))
 
 
-def trim_options(settings: QSettings, destination: str) -> TrimOptions:
+def trim_options(settings: QSettings) -> TrimOptions:
     """The Trim settings; an unknown stored value reads as the default."""
     fmt = settings.value(TRIM_FORMAT_KEY, Format.HEVC.value, type=str)
     search = settings.value(TRIM_SEARCH_KEY, Search.STANDARD.value, type=str)
     margin = settings.value(TRIM_MARGIN_KEY, 0.0, type=float)
-    to_dest = settings.value(TRIM_TO_DEST_KEY, False, type=bool) and bool(destination.strip())
     return TrimOptions(
         format=Format(fmt) if fmt in Format._value2member_map_ else Format.HEVC,
         search=Search(search) if search in Search._value2member_map_ else Search.STANDARD,
         margin=margin if margin in {m for _, m in TRIM_MARGINS} else 0.0,
-        folder=Path(destination.strip()).expanduser() if to_dest else None,
     )
 STATE_COLORS = {access.FolderState.OK: theme.MATCH, access.FolderState.NOT_SET: theme.DIM}
 
@@ -168,7 +164,7 @@ class SettingsDialog(QDialog):
         form = QFormLayout(box)
         intro = QLabel(
             "Trim cuts a matched video down to the scenes with the person and saves them as a new video. "
-            "Start it with <b>Trim</b> at the end of the video's line in the log, after a scan."
+            "Turn it on with <b>Trim to the person</b> in the main window; Round up runs it."
         )
         intro.setStyleSheet(f"color: {theme.MUTED}")
         intro.setWordWrap(True)
@@ -185,7 +181,6 @@ class SettingsDialog(QDialog):
         self.trim_format = self._choice(TRIM_FORMAT_KEY, TRIM_FORMATS, str)
         self.trim_search = self._choice(TRIM_SEARCH_KEY, TRIM_SEARCHES, str)
         self.trim_margin = self._choice(TRIM_MARGIN_KEY, TRIM_MARGINS, float)
-        self.trim_place = self._choice(TRIM_TO_DEST_KEY, TRIM_PLACES, bool)
         form.addRow("Video format", self._hinted(self.trim_format, "Highest quality either way."))
         form.addRow("Finding the person", self._hinted(
             self.trim_search, "Thorough catches brief scenes, in twice the time."
@@ -193,7 +188,6 @@ class SettingsDialog(QDialog):
         form.addRow("Extra around each scene", self._hinted(
             self.trim_margin, "Video kept before and after each scene with the person."
         ))
-        form.addRow("Save trimmed videos", self._hinted(self.trim_place, "The destination folder set in the main window."))
         return box
 
     def _presence_changed(self) -> None:

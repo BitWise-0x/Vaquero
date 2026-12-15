@@ -16,7 +16,7 @@ import results from '../../../docs/screenshots/results.png';
 import undo from '../../../docs/screenshots/undo.png';
 import logMenu from '../../../docs/screenshots/log-menu.png';
 import trimming from '../../../docs/screenshots/trimming.webp';
-import trimMenu from '../../../docs/screenshots/trim-menu.png';
+import trimDone from '../../../docs/screenshots/trim-done.png';
 
 const repo = 'https://github.com/BitWise-0x/Vaquero';
 const site = 'https://vaquero.bitwise0x.com/';
@@ -44,7 +44,7 @@ const shots = [
 	{ src: menuBar, alt: 'The menu bar menu during a scan: an amber progress bar and the time left, moving while the menu stays open', caption: 'Menu bar', animated: true },
 	{ src: results, alt: 'A finished scan with its matches listed', caption: 'Results', animated: false },
 	{ src: trimming, alt: 'A matched video trimmed down to the scenes with the person', caption: 'Trim', animated: true },
-	{ src: trimMenu, alt: 'Right-click on a matched video in the log: Trim to Person', caption: 'Trim to Person', animated: false },
+	{ src: trimDone, alt: 'The log after a trim: the stretches kept, the new video linked', caption: 'Finished trim', animated: false },
 	{ src: logMenu, alt: 'Right-click on a file in the log: Open, Show in Finder, Copy Path', caption: 'Log links', animated: false },
 	{ src: undo, alt: 'Edit > Undo asking before it reverses the last copy', caption: 'Undo', animated: false },
 	{ src: help, alt: 'The built-in help', caption: 'Help', animated: false },
@@ -97,7 +97,7 @@ const shots = [
 		<div class="feature"><FeatureIcon name="few-photos" /><h3>No training</h3><p>A few photos of the person are enough. Photos of someone else are spotted and left out.</p></div>
 		<div class="feature"><FeatureIcon name="media" /><h3>Photos and videos</h3><p>JPEG, HEIC, PNG and more. Videos are checked on evenly spaced frames.</p></div>
 		<div class="feature"><FeatureIcon name="folders" /><h3>Folders and shares</h3><p>Subfolders on request. Hidden folders and the destination are skipped.</p></div>
-		<div class="feature"><FeatureIcon name="trim" /><h3>Trim videos</h3><p>One click cuts a matched video down to the scenes with the person. A new video, at the highest quality, capture date kept.</p></div>
+		<div class="feature"><FeatureIcon name="trim" /><h3>Trim videos</h3><p>Round up cuts each matched video down to the scenes with the person. A new video, at the highest quality, capture date kept.</p></div>
 		<div class="feature"><FeatureIcon name="decide" /><h3>You decide</h3><p>Matches are listed first. Borderline ones are marked for review, and the threshold updates them without a rescan.</p></div>
 		<div class="feature"><FeatureIcon name="undo" /><h3>Undo</h3><p>Edit &gt; Undo puts the last copy or move back. An overwritten file goes to the Trash; one that cannot is kept.</p></div>
 		<div class="feature"><FeatureIcon name="safe" /><h3>Safe copies</h3><p>Every file is checked before it takes its place. A full or unplugged drive never leaves a partial file.</p></div>

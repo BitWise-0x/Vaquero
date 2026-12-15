@@ -3,19 +3,17 @@ title: Trim a video
 description: Cut a matched video down to the scenes with the person, saved as a new video.
 ---
 
-Trim takes a video a scan matched and keeps only the stretches where the person is on screen. The result is a new video; the original is left as it is.
+Trim keeps only the stretches of a matched video where the person is on screen. Round up runs it on every matched video it places. The result is a new video; the placed video is left as it is.
 
 ![A trim running in the log, from progress to the finished video](screenshots/trimming.webp)
 
-## Start a trim
+## Trim with Round up
 
 1. Scan a folder with the person's reference photos, as in [Using Vaquero](using.md#a-scan-start-to-finish).
-2. In the log's **Matches**, a matched MOV, MP4 or M4V video ends its line with **Trim**. Click it.
-3. Or right-click the video's name and choose **Trim to Person**.
+2. Under **Output**, turn on **Videos: Trim to the person**.
+3. Click **Round up**. The matches are copied or moved, then each matched MOV, MP4 or M4V is trimmed, one after another.
 
-![Right-click on a matched video in the log: Trim to Person](screenshots/trim-menu.png)
-
-The **Trim** section of the log shows the settings in use, a progress bar, then the new video's name, how many stretches it kept and how long it runs. Click the name to open it.
+The **Trim** section of the log shows the settings in use, one progress bar for all the videos, then each new video's name, how long it runs and how many stretches it kept. Click a name to open it. The status line ends with how many videos were trimmed.
 
 ![The log after a trim: three stretches kept, the new video linked](screenshots/trim-done.png)
 
@@ -27,10 +25,11 @@ The **Trim** section of the log shows the settings in use, a progress bar, then 
 
 ## The new video
 
-- Saved beside the original, or in the destination folder, as `name.<reference folder>.mp4`. A name already taken gets a number.
+- Saved in the destination, beside the moved or copied video, as `name.<reference folder>.mp4`. A name already taken gets a number.
 - HEVC or H.264, at the highest quality Apple's encoder offers.
-- Nothing is written when no frame shows the person, or when the trim is cancelled.
-- A trimmed video saved beside the original is a match itself on the next scan of that folder; saving trims to the destination folder keeps them out of it.
+- Nothing is written for a video when no frame shows the person, or when its trim is cancelled.
+- Undo of the copy or move leaves trimmed videos in place.
+- A video the destination already had, or one the copy or move failed to place, is not trimmed.
 - While it is written, the new video is a hidden `.vaquero-trim.partial.mp4` in the same folder; it is removed when the trim ends, or by the next trim into that folder if Vaquero was force quit.
 
 ## Settings
@@ -44,7 +43,6 @@ The **Trim** section of the log shows the settings in use, a progress bar, then 
 | Video format | HEVC | HEVC for smaller files, H.264 for older devices and players |
 | Finding the person | Standard | A frame each second; every 2 seconds (Fast); every half second (Thorough, about twice as long) |
 | Extra around each scene | None | Half a second or one second kept before and after each stretch |
-| Save trimmed videos | Beside the original video | Or in the destination folder set in the main window, created if missing |
 
 ## How long it takes
 
@@ -52,7 +50,7 @@ Trim checks the whole video at the **Finding the person** rate, then six frames 
 
 ## Limits
 
-- Trim uses the scan's reference photos and the current match threshold. A video that drops below a raised threshold cannot be trimmed; a new scan adds the **Trim** links again.
-- One video at a time, and not during a scan, copy or move.
-- AVI and MKV videos are scanned but cannot be trimmed.
-- **Cancel** stops a trim; progress also shows in the status line and the menu bar.
+- Trim uses the scan's reference photos and the current match threshold.
+- One video at a time, after the copy or move. A Round up that is cancelled or stopped trims nothing.
+- AVI and MKV videos are scanned and placed but not trimmed.
+- **Cancel** stops the trims; progress also shows in the status line and the menu bar.

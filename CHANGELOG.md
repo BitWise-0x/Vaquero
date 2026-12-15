@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.34.1 (2026-12-15)
+
+### Bug Fixes
+
+- **transfer**: Log why a Round up too big for the destination did not start
+  ([`3cd7b2c`](https://github.com/BitWise-0x/Vaquero/commit/3cd7b2cda43440997d47804257a5b244415ffd9b))
+
+
 ## v0.34.0 (2026-12-15)
 
 ### Features

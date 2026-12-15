@@ -1,3 +1,3 @@
 """Vaquero: find a person's photos and videos by face and move them to a folder."""
 
-__version__ = "0.32.0"
+__version__ = "0.33.0"

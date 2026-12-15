@@ -2,6 +2,37 @@
 
 <!-- version list -->
 
+## v0.33.0 (2026-12-15)
+
+### Chores
+
+- Extend gitignore
+  ([`f641d8d`](https://github.com/BitWise-0x/Vaquero/commit/f641d8d2b6f7e1b2413e66ecf6f8379c8dcd7186))
+
+### Documentation
+
+- Drop the unused trim menu screenshot
+  ([`565dfd5`](https://github.com/BitWise-0x/Vaquero/commit/565dfd59bbe193ff5c042cc793166ee9d5ce4823))
+
+- Trim animation and finished trim at the scan-and-copy height
+  ([`9416cc2`](https://github.com/BitWise-0x/Vaquero/commit/9416cc22a4206035a297d50b11d1edacde23f3a0))
+
+### Features
+
+- List matches above the log and trim videos as part of Round up
+  ([`ee25bc7`](https://github.com/BitWise-0x/Vaquero/commit/ee25bc7db206ea67791c4213c57fabdeafaa0fcd))
+
+### Performance Improvements
+
+- **scan**: Report files as they finish and give videos their own lane
+  ([`159433e`](https://github.com/BitWise-0x/Vaquero/commit/159433e062920b52a396d80f975907bca1e496f4))
+
+### Testing
+
+- Read the scan report without assuming row order
+  ([`df890a3`](https://github.com/BitWise-0x/Vaquero/commit/df890a37eb6ac20e86532716187c7cbd4c689719))
+
+
 ## v0.32.0 (2026-12-14)
 
 ### Documentation

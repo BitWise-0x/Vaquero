@@ -2,6 +2,19 @@
 
 <!-- version list -->
 
+## v0.34.4 (2026-12-17)
+
+### Bug Fixes
+
+- **help**: Describe the log file's scan progress, file sizes and pace, and step times
+  ([`c6f241f`](https://github.com/BitWise-0x/Vaquero/commit/c6f241f0d38fbd494ac9f9ccc39bc2072a51eeff))
+
+### Documentation
+
+- Describe the log file's scan progress, file sizes and pace, and step times
+  ([`2510b4a`](https://github.com/BitWise-0x/Vaquero/commit/2510b4a672ae05f128e563cc2e140f0204798768))
+
+
 ## v0.34.3 (2026-12-15)
 
 

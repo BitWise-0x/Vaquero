@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.34.5 (2026-12-17)
+
+### Bug Fixes
+
+- **scan**: Estimate the time left from the slowest of the photo and video lanes
+  ([`6974a86`](https://github.com/BitWise-0x/Vaquero/commit/6974a8663e29a68253217b7362eb1f3335e8022b))
+
+
 ## v0.34.4 (2026-12-17)
 
 ### Bug Fixes

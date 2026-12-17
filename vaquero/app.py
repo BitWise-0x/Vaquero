@@ -16,7 +16,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -121,6 +121,7 @@ from vaquero.engine import (
     Transfer,
     TransferCounts,
     TransferStopped,
+    VIDEO_EXTS,
     _size,
     last_run,
     list_media,
@@ -446,12 +447,18 @@ def cocoa() -> bool:
     return QGuiApplication.platformName() == "cocoa"
 
 
-def time_left(elapsed: float, done: int, total: int, short: bool = False) -> str:
+def time_left(
+    elapsed: float, done: int, total: int, short: bool = False, lanes: Sequence[tuple[int, int]] = ()
+) -> str:
     """ " · about 3 min left" for the log, or "3 min left" for the menu bar menu, once a job has run long enough
-    for its pace to mean something; "" before that."""
+    for its pace to mean something; "" before that. lanes, (done, total) each, are parts of the job that run side
+    by side at their own pace (a scan's photos and videos), and the slowest one left sets the time."""
     if done <= 0 or done >= total or elapsed < 5:
         return ""
-    left = elapsed / done * (total - done)
+    paces = [(d, t) for d, t in lanes or ((done, total),) if d < t]
+    if not paces or any(d == 0 for d, _ in paces):
+        return ""
+    left = max(elapsed / d * (t - d) for d, t in paces)
     if left < 60:
         return "under a minute left" if short else " · under a minute left"
     text = f"{round(left / 60)} min left" if left < 3600 else f"{left / 3600:.1f} h left"
@@ -680,7 +687,8 @@ class Job(QObject):
 
 
 class ScanWorker(Job):
-    progress = Signal(int, int, object, int)  # done, total, the file just scanned (ScanResult), reference photos kept
+    # done, total, the file just scanned (ScanResult), reference photos kept, (done, total) of photos and of videos
+    progress = Signal(int, int, object, int, object)
     finished = Signal(list, bool, int, str)  # list[ScanResult], cancelled, reference photos kept, why it stopped early
     listing = Signal(int)  # media files found so far, while the folder is listed
     failed = Signal(str)
@@ -731,6 +739,8 @@ class ScanWorker(Job):
             section("Scanning")
             log.info("%d files in %s", total, self.folder, extra={"link": self.folder, "link_text": str(self.folder)})
             results = self.results
+            videos = sum(p.suffix.lower() in VIDEO_EXTS for p in paths)
+            lanes = {"image": [0, total - videos], "video": [0, videos]}
             started = noted = time.monotonic()
             with self.report.open("w", newline="") as fh:
                 w = csv.writer(fh)
@@ -742,18 +752,20 @@ class ScanWorker(Job):
                 with closing(results_iter):
                     for r in results_iter:
                         results.append(r)
+                        lanes[r.kind][0] += 1
+                        paces = tuple((d, t) for d, t in lanes.values())
                         w.writerow(
                             [
                                 verdict(r, self.threshold), f"{r.score:.3f}", r.path.relative_to(self.folder), r.kind, r.faces,
                                 f"{r.agree}/{self.ref_count}", f"{self.threshold:.2f}", r.path,
                             ]
                         )
-                        self.progress.emit(len(results), total, r, self.ref_count)
+                        self.progress.emit(len(results), total, r, self.ref_count, paces)
                         if (now := time.monotonic()) - noted >= SCAN_NOTE_EVERY and len(results) < total:
                             noted = now
                             log.info(
                                 "scanned %d of %d files, %.1f a second%s", len(results), total,
-                                len(results) / (now - started), time_left(now - started, len(results), total),
+                                len(results) / (now - started), time_left(now - started, len(results), total, lanes=paces),
                                 extra={"file_only": True},
                             )
             took = time.monotonic() - started
@@ -1854,12 +1866,14 @@ class Window(QMainWindow):
     def _show_found(self, n: int) -> None:
         self.found.setText(f"Matches found: {status_value(str(n))}")
 
-    def _on_progress(self, done: int, total: int, r: ScanResult, refs: int) -> None:
+    def _on_progress(
+        self, done: int, total: int, r: ScanResult, refs: int, lanes: Sequence[tuple[int, int]] = ()
+    ) -> None:
         if r.score >= self.threshold.value():
             self.live_found += 1
             self.match_list.add_match(r, self.threshold.value(), refs, self.scan_root)
         self.status.setText(f"Scanned: {status_value(f'{done} of {total}')}")
-        self._log_progress("scan", done, total, f"{done} of {total} files")
+        self._log_progress("scan", done, total, f"{done} of {total} files", lanes)
         self._show_found(self.live_found)
 
     def _start_log(self, path: Path) -> None:
@@ -2137,11 +2151,13 @@ class Window(QMainWindow):
         """Add one log line as its own block; headings get space above them."""
         self._keep_scrolled(lambda: self._new_block(10 if heading else 0, 2 if heading else 0).insertHtml(line))
 
-    def _log_progress(self, label: str, done: int, total: int, detail: str) -> None:
+    def _log_progress(
+        self, label: str, done: int, total: int, detail: str, lanes: Sequence[tuple[int, int]] = ()
+    ) -> None:
         """Draw the job's progress line in the log, then redraw it in place as the percentage moves."""
         elapsed = time.monotonic() - self.job_started
-        self.progress_state = (label, done, total, time_left(elapsed, done, total, short=True))
-        detail += time_left(elapsed, done, total)
+        self.progress_state = (label, done, total, time_left(elapsed, done, total, short=True, lanes=lanes))
+        detail += time_left(elapsed, done, total, lanes=lanes)
         pct = done * 100 // total if total else 0
         if self.progress_line is not None and pct == self.progress_pct and done != total:
             return

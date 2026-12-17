@@ -108,6 +108,14 @@ def test_time_left() -> None:
     assert ui.time_left(30, 50, 100, short=True) == "under a minute left"
 
 
+def test_time_left_follows_the_slowest_lane() -> None:
+    # the photos are done; the 126 videos left go at the video lane's pace, not the photos'
+    lanes = ((512, 512), (48, 174))
+    assert ui.time_left(225, 560, 686, lanes=lanes) == " · about 10 min left"
+    assert ui.time_left(225, 560, 686) == " · under a minute left"  # the overall pace hides them
+    assert ui.time_left(30, 200, 686, lanes=((200, 512), (0, 174))) == ""  # no video done yet: no pace for them
+
+
 def test_menu_lines_are_short() -> None:
     from vaquero.logs import shorten
 

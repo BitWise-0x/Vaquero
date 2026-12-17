@@ -12,7 +12,7 @@ In `~/Library/Logs/Vaquero`. Open it with **Show logs folder** in the help windo
 | `vaquero.log` | Everything from launch on: the model download, update checks, every scan, copy and move, and the full details of any error. Rotates at 2 MB, keeping three older files (`vaquero.log.1` to `.3`) |
 | `vaquero-update.log` | Each update install: the swap of the old app for the new one, or why it could not be made |
 | `vaquero-crash.log` | A crash inside the face model, OpenCV or Qt, with the stack of every thread |
-| `vaquero-<timestamp>.log` | The log of one scan and the copy or move that follows it; each scan starts a new one |
+| `vaquero-<timestamp>.log` | The log of one scan and the copy or move that follows it, with the scan's progress every 30 seconds, each file placed with its size and speed, and how long each step took; each scan starts a new one |
 | `vaquero-scan-<timestamp>.csv` | One row per scanned file: `result,score,file,kind,faces,ref_agree,threshold,path`, then `disposition,destination,trashed` once Round up runs |
 
 `result` is `match`, `review` (a match below 0.45), `no match` or `no face`, at the threshold the scan ran with; changing the threshold afterwards does not rewrite the report. `file` is relative to the scanned folder, `path` is the full path, `ref_agree` is `N/M` reference photos matched.

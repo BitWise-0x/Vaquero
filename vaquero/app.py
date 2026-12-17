@@ -270,6 +270,8 @@ it. Double-click a match to open it, or right-click it to show it in the Finder 
 <p>The log is split into sections: <b>Setup</b>, <b>Reference face</b>, <b>Scanning</b>, <b>Result</b>, then
 <b>Move</b> or <b>Copy</b>, and <b>Trim</b>. Click a file or folder name in the log to open it, Option-click to show it in the
 Finder, or right-click it to copy its path. Hover over a name for its full path.</p>
+<p>The log file also notes the scan's progress every 30 seconds, each file copied or moved with its size and speed,
+and how long each step took.</p>
 <p>Each reference photo shows <code>kept</code> and how closely its face matches the other reference photos.
 One showing a different person is dropped, with a warning.</p>
 <p>Each match shows its score and <code>refs N/M</code>: how many of the M reference photos it

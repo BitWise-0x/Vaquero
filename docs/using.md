@@ -133,3 +133,5 @@ The log opens with the version and the engine in use, then splits into sections:
 ![Right-click on a file in the log: Open, Show in Finder, Copy Path](screenshots/log-menu.png)
 
 Each **Scan** clears the log view and starts a new log file; the copy or move that follows writes to the same file. See [Files](files.md).
+
+The log file also notes the scan's progress every 30 seconds (`scanned 210 of 683 files, 1.6 a second · about 5 min left`) and how long it took, each file copied or moved with its size, and its time and speed when it took a second or more (`copied clip.mp4 · 3.9 GB in 38 s, 104 MB/s`), the total a copy wrote and its speed, and how long each trimmed video and the whole trim took.

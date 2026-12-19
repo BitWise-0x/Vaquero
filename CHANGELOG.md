@@ -2,6 +2,17 @@
 
 <!-- version list -->
 
+## v0.34.6 (2026-12-19)
+
+### Bug Fixes
+
+- **scan**: Run the face detector as one Core ML program at its 640 canvas size
+  ([`acaa0fa`](https://github.com/BitWise-0x/Vaquero/commit/acaa0fa58cdb9e0ddf014e1ec6e8d3fbdb8a685b))
+
+- **ui**: Sort each live match into place, and leave a job alone once it ended during Cancel
+  ([`c6a0e2d`](https://github.com/BitWise-0x/Vaquero/commit/c6a0e2d70cad8d655933a0c783e9ff49109c788f))
+
+
 ## v0.34.5 (2026-12-17)
 
 ### Bug Fixes

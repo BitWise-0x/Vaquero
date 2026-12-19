@@ -56,3 +56,10 @@ def test_the_recognizer_gives_a_unit_length_embedding(pack: Path) -> None:
 
     assert embedding.shape == (512,)
     assert abs(float(np.linalg.norm(embedding)) - 1.0) < 1e-3
+
+
+def test_the_detector_runs_at_its_canvas_size_as_a_core_ml_program(pack: Path) -> None:
+    matcher = FaceMatcher(pack)
+
+    assert matcher.detector.session.get_inputs()[0].shape == [1, 3, 640, 640]
+    assert matcher.detector.session.get_provider_options()["CoreMLExecutionProvider"]["ModelFormat"] == "MLProgram"

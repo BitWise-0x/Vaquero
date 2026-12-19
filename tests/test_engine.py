@@ -305,3 +305,31 @@ print("returned", flush=True)
     done = subprocess.run([sys.executable, "-c", code], check=True, timeout=20, capture_output=True, text=True)
     assert done.stdout.strip() == "returned"  # the decode was in flight when the scan was cancelled
     assert time.monotonic() - start < 10
+
+
+@pytest.mark.parametrize(
+    ("shape", "pinned"), [([1, 3, "?", "?"], {"?": 640}), (["n", 3, "h", "w"], {"h": 640, "w": 640}), (["?", 3, "?", "?"], {})]
+)
+def test_a_detector_pins_its_open_height_and_width_but_never_its_batch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shape: list[object], pinned: dict[str, int]
+) -> None:
+    model = touch(tmp_path / "det_10g.onnx")
+    overrides: dict[str, int] = {}
+
+    class Options:
+        def add_free_dimension_override_by_name(self, name: str, size: int) -> None:
+            overrides[name] = size
+
+    class Session:
+        def __init__(self, path: str, options: object = None, providers: object = None) -> None:
+            pass
+
+        def get_inputs(self) -> list[object]:
+            return [type("Input", (), {"shape": shape})()]
+
+    monkeypatch.setattr(engine.ort, "SessionOptions", Options)
+    monkeypatch.setattr(engine.ort, "InferenceSession", Session)
+
+    engine._session(model, side=640)
+
+    assert overrides == pinned

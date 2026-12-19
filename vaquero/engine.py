@@ -80,11 +80,27 @@ class ScanResult:
     agree: int = 0  # reference photos the best face agrees with (similarity >= AGREE_SIM)
 
 
-def _session(path: Path) -> ort.InferenceSession:
+def _session(path: Path, side: int = 0) -> ort.InferenceSession:
+    """side pins the input's open height and width and builds a Core ML program: a detector left with open
+    dimensions runs its upsampling on the CPU, between Core ML partitions, at about a quarter of the speed."""
     if not path.is_file():
         raise FileNotFoundError(f"model not found: {path}")
-    providers = [p for p in ("CoreMLExecutionProvider", "CPUExecutionProvider") if p in ort.get_available_providers()]
-    return ort.InferenceSession(str(path), providers=providers)
+    options = ort.SessionOptions()
+    coreml: dict[str, str] = {}
+    if side:
+        shape = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"]).get_inputs()[0].shape
+        for dim in shape[2:]:
+            # an override applies to every dimension of that name: one the batch shares stays open
+            if isinstance(dim, str) and dim not in shape[:2]:
+                options.add_free_dimension_override_by_name(dim, side)
+        coreml["ModelFormat"] = "MLProgram"
+    available = ort.get_available_providers()
+    providers: list[str | tuple[str, dict[str, str]]] = []
+    if "CoreMLExecutionProvider" in available:
+        providers.append(("CoreMLExecutionProvider", coreml))
+    if "CPUExecutionProvider" in available:
+        providers.append("CPUExecutionProvider")
+    return ort.InferenceSession(str(path), options, providers=providers)
 
 
 def _nms(dets: np.ndarray, thresh: float) -> list[int]:
@@ -112,7 +128,7 @@ class Detector:
     INPUT = 640
 
     def __init__(self, model: Path, score_thresh: float = 0.5, nms_thresh: float = 0.4) -> None:
-        self.session = _session(model)
+        self.session = _session(model, side=self.INPUT)
         self.input_name = self.session.get_inputs()[0].name
         self.score_thresh = score_thresh
         self.nms_thresh = nms_thresh

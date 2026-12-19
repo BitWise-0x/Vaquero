@@ -63,6 +63,34 @@ def test_quit_asks_before_stopping_a_running_scan(tmp_path: Path, monkeypatch: p
     w.job = w.task = None
 
 
+@pytest.mark.parametrize("next_job", [False, True])
+def test_a_job_that_ends_while_cancel_asks_is_left_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, next_job: bool
+) -> None:
+    """Stop clicked after the job ended once left "Cancelling" on the status line, and stopped the next job."""
+    w = _window(tmp_path, monkeypatch)
+    ended = ui.TaskWorker(lambda progress, cancelled: None)
+    following = ui.TaskWorker(lambda progress, cancelled: None)
+    w.job, w.task = ended, "a copy"
+
+    def finish_while_asking(box: ui.QMessageBox) -> int:
+        w.status.setText("DONE")
+        if next_job:  # the next job started from the ended one's handler
+            w.job, w.task = following, "the trim"
+        else:  # ended, its thread not yet released
+            ended.ended = True
+        return 0
+
+    monkeypatch.setattr(ui.QMessageBox, "exec", finish_while_asking)
+    monkeypatch.setattr(ui.QMessageBox, "clickedButton", lambda box: next(b for b in box.buttons() if b.text() == "Stop"))
+    w.cancel_job()
+
+    assert w.status.text() == "DONE"
+    assert not ended._cancel and not following._cancel
+    assert not w.stopping
+    w.job = w.task = None
+
+
 def test_scan_stays_off_without_a_face_model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ini = str(tmp_path / "vaquero.ini")
     monkeypatch.setattr(ui, "QSettings", lambda *_: QSettings(ini, QSettings.Format.IniFormat))
@@ -323,3 +351,28 @@ def test_matches_list_fills_while_the_scan_runs(tmp_path: Path, monkeypatch: pyt
     rows = [w.match_list.item(row, 1).text() for row in range(w.match_list.rowCount())]
     assert rows == ["0.900", "0.500"]
     assert w.match_list.item(0, 2).text() == "1/2"
+
+
+def test_a_live_match_goes_into_place_without_sorting_the_whole_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A full sort per match held the window up for a minute over 2,000 matches."""
+    w = _window(tmp_path, monkeypatch)
+    w.scan_root = tmp_path
+    w.threshold.setValue(0.35)
+    compares = 0
+    less = ui._Cell.__lt__
+
+    def counted(a: ui._Cell, b: ui._Cell) -> bool:
+        nonlocal compares
+        compares += 1
+        return less(a, b)
+
+    monkeypatch.setattr(ui._Cell, "__lt__", counted)
+    found = [(f"{0.4 + i * 7919 % 500 / 1000:.3f}", f"{i:03}.jpg") for i in range(500)]
+    for i, (score, name) in enumerate(found):
+        w._on_progress(i + 1, 500, ui.ScanResult(tmp_path / name, "image", float(score), 1, 1), 2)
+
+    rows = [(w.match_list.item(r, 1).text(), w.match_list.item(r, 4).text()) for r in range(w.match_list.rowCount())]
+    assert rows == sorted(found, reverse=True)
+    assert compares < 500 * 20

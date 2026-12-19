@@ -383,28 +383,28 @@ class MatchList(QTableWidget):
         self.sortByColumn(*sorting)
 
     def add_match(self, r: ScanResult, threshold: float, refs: int, root: Path | None) -> None:
-        """One match as the scan finds it, sorted into place."""
-        sorting = self.horizontalHeader().sortIndicatorSection(), self.horizontalHeader().sortIndicatorOrder()
-        self.setSortingEnabled(False)
+        """One match as the scan finds it, sorted into place without sorting the whole list again."""
         row = self.rowCount()
         self.insertRow(row)
         self._fill(row, r, threshold, refs, root)
-        self.setSortingEnabled(True)
-        self.sortByColumn(*sorting)
 
     def _fill(self, row: int, r: ScanResult, threshold: float, refs: int, root: Path | None) -> None:
         kind = verdict(r, threshold)
         shown = str(r.path.relative_to(root)) if root and r.path.is_relative_to(root) else str(r.path)
         cells = ((kind, None), (f"{r.score:.3f}", r.score), (f"{r.agree}/{refs}", r.agree), (r.kind, None), (shown, None))
-        for col, (text, key) in enumerate(cells):
+        items = []
+        for text, key in cells:
             item = _Cell(text)
             if key is not None:
                 item.setData(SORT_ROLE, key)
-            self.setItem(row, col, item)
-        self.item(row, 0).setForeground(QColor(LEVEL_COLORS[logging.WARNING] if kind == "review" else MATCH_COLOR))
-        file = self.item(row, len(cells) - 1)
-        file.setData(PATH_ROLE, str(r.path))
-        file.setToolTip(str(r.path))
+            items.append(item)
+        items[0].setForeground(QColor(LEVEL_COLORS[logging.WARNING] if kind == "review" else MATCH_COLOR))
+        items[-1].setData(PATH_ROLE, str(r.path))
+        items[-1].setToolTip(str(r.path))
+        # with sorting on, setting the sorted column's cell moves the row into place, so that cell goes last
+        sorted_col = self.horizontalHeader().sortIndicatorSection()
+        for col in sorted(range(len(items)), key=lambda c: c == sorted_col):
+            self.setItem(row, col, items[col])
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:  # noqa: N802 (Qt override)
         if (row := self.rowAt(event.pos().y())) >= 0:
@@ -1856,10 +1856,11 @@ class Window(QMainWindow):
         return box.clickedButton() is go
 
     def cancel_job(self) -> None:
-        # the job may end while the question is open
-        if self.busy and self._confirm_stop("Cancel", "Stop") and self.job:
+        job = self.job
+        # the job may end, and the next one start, while the question is open
+        if self.busy and self._confirm_stop("Cancel", "Stop") and job and self.job is job and not job.ended:
             self.task, self.stopping = None, True
-            self.job.cancel()
+            job.cancel()
             self.cancel_btn.setEnabled(False)
             self.status.setText("Cancelling, finishing the current file")
 

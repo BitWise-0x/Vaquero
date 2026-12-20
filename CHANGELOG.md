@@ -2,6 +2,17 @@
 
 <!-- version list -->
 
+## v0.34.7 (2026-12-20)
+
+### Bug Fixes
+
+- **scan**: Keep the recognizer compiled for Core ML between scans
+  ([`38dc94b`](https://github.com/BitWise-0x/Vaquero/commit/38dc94bfd9a360503286e3988143f26e1092e8f7))
+
+- **ui**: Open Settings tall enough for every wrapped line
+  ([`554a440`](https://github.com/BitWise-0x/Vaquero/commit/554a440d320e63e7271c10f86b4ed4113eb8f0f6))
+
+
 ## v0.34.6 (2026-12-19)
 
 ### Bug Fixes

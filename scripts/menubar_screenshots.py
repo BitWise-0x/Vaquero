@@ -13,6 +13,7 @@ record the screen. Exits 1 on any failure.
 Run: QT_QPA_PLATFORM=cocoa uv run --with pillow python scripts/menubar_screenshots.py
 """
 
+import csv
 import ctypes
 import io
 import os
@@ -30,6 +31,7 @@ from PySide6.QtWidgets import QApplication
 
 from vaquero import app as ui
 from vaquero import macos, menubar
+from vaquero.engine import ScanResult
 
 OUT = Path(__file__).resolve().parent.parent / "docs" / "screenshots"
 TOTAL, START = 2486, 380
@@ -101,6 +103,13 @@ def main() -> int:
     qa = QApplication([])
     qa.setQuitOnLastWindowClosed(False)
     w = ui.Window()
+    journal = shots / "vaquero-moves.csv"  # the sample copy of the other screenshots, not the user's last one
+    with journal.open("w", newline="") as fh:
+        csv.writer(fh).writerows(
+            [f"/Users/you/Pictures/Camera Roll/IMG_{i}.JPG", f"/Users/you/Pictures/Found/IMG_{i}.JPG", "copied",
+             "20250301-101500-000000", ""] for i in range(6)
+        )
+    w.journal, w._undo_cache = journal, None
     w.apply_presence()
     item = w.status_item
     done = [START]
@@ -110,7 +119,7 @@ def main() -> int:
     def scan_to(n: int) -> None:
         done[0] = n
         w.job_started = time.monotonic() - n / 9  # a plausible pace for the time left
-        w._on_progress(n, TOTAL, 0.1)
+        w._on_progress(n, TOTAL, ScanResult(Path("IMG_0001.JPG"), "image", 0.1, 1, 0), 9)
 
     def end(code: int) -> None:
         tmp.cleanup()

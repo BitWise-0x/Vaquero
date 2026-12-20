@@ -32,7 +32,7 @@ from vaquero.engine import ScanResult, Transfer
 OUT = Path(__file__).resolve().parent.parent / "docs" / "screenshots"
 HOME = Path("/Users/you/Pictures")
 LOG_FILE = Path("/Users/you/Library/Logs/Vaquero/vaquero-20250301-101500.log")
-REFS, SOURCE, DEST = HOME / "People" / "Alex", HOME / "Camera Roll", HOME / "People" / "Alex" / "Found"
+REFS, SOURCE, DEST = HOME / "People" / "Jane Doe", HOME / "Camera Roll", HOME / "People" / "Jane Doe" / "Found"
 SAMPLE = [  # name, score, reference photos agreeing
     ("2024/IMG_2231.HEIC", 0.712, 9),
     ("2024/IMG_2240.HEIC", 0.684, 9),
@@ -44,9 +44,9 @@ SAMPLE = [  # name, score, reference photos agreeing
 TOTAL = 2486
 FILES_PER_S, BYTES_PER_S = 9, 18e6
 REF_PHOTOS = [  # name, similarity to the other reference photos
-    ("alex-beach.jpg", 0.742), ("alex-birthday.jpg", 0.718), ("alex-hike.jpg", 0.705), ("alex-kitchen.jpg", 0.731),
-    ("alex-passport.jpg", 0.764), ("alex-portrait.jpg", 0.776), ("alex-wedding.jpg", 0.689), ("alex-window.jpg", 0.722),
-    ("alex-zoo.jpg", 0.697),
+    ("jane-beach.jpg", 0.742), ("jane-birthday.jpg", 0.718), ("jane-hike.jpg", 0.705), ("jane-kitchen.jpg", 0.731),
+    ("jane-passport.jpg", 0.764), ("jane-portrait.jpg", 0.776), ("jane-wedding.jpg", 0.689), ("jane-window.jpg", 0.722),
+    ("jane-zoo.jpg", 0.697),
 ]
 REFS_KEPT = len(REF_PHOTOS)
 VIDEO = next(name for name, _, _ in SAMPLE if name.endswith(".MOV"))
@@ -69,6 +69,8 @@ def fill(w: ui.Window) -> None:
 
 
 def scan_setup(w: ui.Window) -> None:
+    w.results = []
+    w.match_list.setRowCount(0)
     w._start_log(LOG_FILE)
     ui.section("Reference face")
     ui.log.info("%d photos in %s", REFS_KEPT, REFS, extra={"link": REFS, "link_text": str(REFS)})
@@ -187,14 +189,15 @@ def scan_frames(w: ui.Window, rec: Recorder, steps: int) -> None:
     scan_setup(w)
     QApplication.processEvents()  # log lines arrive queued; let them land before the progress line
     w._set_busy(True)
-    hits = {round(TOTAL * k / (len(SAMPLE) + 1)) for k in range(1, len(SAMPLE) + 1)}
+    hits = dict(zip((round(TOTAL * k / (len(SAMPLE) + 1)) for k in range(1, len(SAMPLE) + 1)), sample_results()))
+    miss = sample_results()[-1]
     done = 0
     for step in range(1, steps + 1):
         target = TOTAL * step // steps
         while done < target:
             done += 1
             w.job_started = time.monotonic() - done / FILES_PER_S  # a plausible pace for the time left
-            w._on_progress(done, TOTAL, 0.6 if done in hits else 0.1)
+            w._on_progress(done, TOTAL, hits.get(done, miss), REFS_KEPT)
         rec.snap()
 
 
@@ -202,6 +205,8 @@ def animate(w: ui.Window) -> None:
     # first launch: the face model downloads, then the app is ready
     w.progress_line = None
     w.live_found = 0
+    w.results = []
+    w.match_list.setRowCount(0)
     w._show_found(0)
     w.log_view.clear()
     w._banner()
@@ -228,7 +233,6 @@ def animate(w: ui.Window) -> None:
     rec.save("scanning.webp")
 
     # a scan through to its matches, then a copy of them
-    w.resize(w.width(), 1050)
     rec = Recorder(w)
     scan_frames(w, rec, 24)
     w._on_finished(sample_results(), False, REFS_KEPT, "")
@@ -305,7 +309,7 @@ def main() -> None:
         w.progress_line = None
         scan_setup(w)
         QApplication.processEvents()
-        w._on_progress(TOTAL, TOTAL, 0.1)
+        w._on_progress(TOTAL, TOTAL, sample_results()[-1], REFS_KEPT)
         w._on_finished(sample_results(), False, REFS_KEPT, "")
         w._set_busy(False)
         w.execute_btn.setEnabled(True)
@@ -317,7 +321,7 @@ def main() -> None:
         log_menu_shot(w, "log-menu.png")
         trim_run(w)
 
-        w.resize(w.width(), w.sizeHint().height())
+        w.resize(w.width(), 1050)  # GitHub will not open an animated WebP taller than 2100 px
         animate(w)
 
         def dialog_shot(name: str) -> None:

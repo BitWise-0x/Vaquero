@@ -7,6 +7,8 @@ from PySide6.QtCore import QSettings
 
 from vaquero import app as ui
 
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
 
 def _ini(path: Path) -> QSettings:
     return QSettings(str(path), QSettings.Format.IniFormat)
@@ -112,7 +114,6 @@ def test_the_trim_settings_save_what_is_picked(tmp_path: Path, monkeypatch: pyte
     from vaquero.settings import SettingsDialog, trim_options
     from vaquero.trim import Format, Search
 
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     ini = str(tmp_path / "vaquero.ini")
     monkeypatch.setattr(ui, "QSettings", lambda *_: QSettings(ini, QSettings.Format.IniFormat))
     QApplication.instance() or QApplication([])
@@ -137,7 +138,6 @@ def test_the_trim_info_button_opens_the_trim_page(tmp_path: Path, monkeypatch: p
     from vaquero import settings
     from vaquero.settings import SettingsDialog
 
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     ini = str(tmp_path / "vaquero.ini")
     monkeypatch.setattr(ui, "QSettings", lambda *_: QSettings(ini, QSettings.Format.IniFormat))
     opened: list[str] = []
@@ -154,3 +154,25 @@ def test_the_trim_info_button_opens_the_trim_page(tmp_path: Path, monkeypatch: p
     finally:
         window.status_item.timer.stop()
 
+
+def test_every_wrapped_line_in_settings_shows_in_full(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from PySide6.QtWidgets import QApplication, QLabel
+
+    from vaquero.settings import SettingsDialog
+
+    ini = str(tmp_path / "vaquero.ini")
+    monkeypatch.setattr(ui, "QSettings", lambda *_: QSettings(ini, QSettings.Format.IniFormat))
+    QApplication.instance() or QApplication([])
+    window = ui.Window()
+    try:
+        dialog = SettingsDialog(window)
+        dialog.show()
+        QApplication.processEvents()
+        wrapped = [label for label in dialog.findChildren(QLabel) if label.wordWrap() and label.isVisible()]
+        cut = [label.text() for label in wrapped if label.height() < label.heightForWidth(label.width())]
+        dialog.close()
+
+        assert len(wrapped) >= 4  # the Trim intro and its three hints at least
+        assert cut == []
+    finally:
+        window.status_item.timer.stop()

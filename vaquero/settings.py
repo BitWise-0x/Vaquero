@@ -96,7 +96,7 @@ class SettingsDialog(QDialog):
         close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         close.rejected.connect(self.reject)
         layout.addWidget(close)
-        self.resize(560, 0)
+        self.resize(560, self.heightForWidth(560))  # at 0 high, a wrapped line comes out cut short
         self._check_access()
 
     # General

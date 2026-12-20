@@ -4,13 +4,15 @@ With VAQUERO_MODEL_CACHE set (CI), the pack is downloaded into that folder throu
 checks the archive's and each model file's pinned SHA-256; a cached pack is reused. Otherwise the repo's
 models/buffalo_l is used when present, and the tests are skipped when it is not."""
 
+import json
 import os
+import shutil
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from vaquero import remote
+from vaquero import engine, remote
 from vaquero.engine import Face, FaceMatcher
 
 REPO_PACK = Path(__file__).resolve().parent.parent / "models" / remote.DEFAULT_PACK
@@ -63,3 +65,27 @@ def test_the_detector_runs_at_its_canvas_size_as_a_core_ml_program(pack: Path) -
 
     assert matcher.detector.session.get_inputs()[0].shape == [1, 3, 640, 640]
     assert matcher.detector.session.get_provider_options()["CoreMLExecutionProvider"]["ModelFormat"] == "MLProgram"
+
+
+def test_a_second_matcher_loads_the_recognizer_the_first_compiled(pack: Path, tmp_path: Path) -> None:
+    cache = tmp_path / "coreml"
+    img = np.random.default_rng(2).integers(0, 255, (300, 300, 3), dtype=np.uint8)
+    kps = np.array([[120, 130], [180, 130], [150, 160], [125, 195], [175, 195]], np.float32)
+    face = Face(bbox=np.array([90, 90, 210, 230], np.float32), kps=kps, score=0.99)
+    try:
+        FaceMatcher(pack, cache)
+        (entry,) = cache.iterdir()
+        manifest = entry / engine.COREML_MANIFEST
+        built = manifest.stat().st_mtime_ns
+
+        cached = FaceMatcher(pack, cache)
+        uncached = FaceMatcher(pack)
+        assert np.array_equal(cached.recognizer.embed_many(img, [face]), uncached.recognizer.embed_many(img, [face]))
+        del cached
+
+        assert manifest.stat().st_mtime_ns == built  # loaded, not compiled again
+        assert json.loads(manifest.read_text()) == engine._cache_files(entry)  # loading and running it changed nothing
+        options = FaceMatcher(pack, cache).recognizer.session.get_provider_options()["CoreMLExecutionProvider"]
+        assert options["ModelCacheDirectory"] == str(entry)
+    finally:
+        shutil.rmtree(cache, ignore_errors=True)  # the compiled recognizer takes 330 MB

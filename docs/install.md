@@ -62,4 +62,5 @@ Drag **Vaquero** from Applications to the Trash. Its data, safe to delete:
 - `~/Library/Application Support/Vaquero`: the face model and the move journal
 - `~/Library/Logs/Vaquero`: logs and scan reports
 - `~/Library/Preferences/com.bitwise.Vaquero.plist`: settings
+- `~/Library/Caches/Vaquero`: the face model compiled for Core ML
 - `~/Library/Caches/com.bitwise0x.vaquero` and `~/Library/HTTPStorages/com.bitwise0x.vaquero`: download caches

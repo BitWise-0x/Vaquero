@@ -32,6 +32,7 @@ DEFAULT_PACK = "buffalo_l"
 LOG_DIR = Path.home() / "Library" / "Logs" / "Vaquero"
 SUPPORT_DIR = Path.home() / "Library" / "Application Support" / "Vaquero"
 MODELS_DIR = SUPPORT_DIR / "models"
+COREML_CACHE = Path.home() / "Library" / "Caches" / "Vaquero" / "coreml"
 # partial downloads live here, outside any temp folder, so quitting mid-download resumes on the next launch
 DOWNLOADS_DIR = SUPPORT_DIR / "downloads"
 JOURNAL = SUPPORT_DIR / "vaquero-moves.csv"

@@ -6,9 +6,13 @@ import csv
 import errno
 import fcntl
 import filecmp
+import hashlib
+import json
 import logging
 import os
+import platform
 import queue
+import re
 import shutil
 import threading
 import time
@@ -24,6 +28,7 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 import pi_heif
+from onnxruntime.capi.onnxruntime_pybind11_state import Fail
 
 from vaquero import macos
 from vaquero.logs import duration, missing_volume, rate
@@ -38,6 +43,7 @@ VIDEO_EXTS = {".mov", ".mp4", ".m4v", ".avi", ".mkv"}
 DET_PREFIXES = ("det_", "scrfd")
 REC_PREFIXES = ("w600k", "glintr")
 DEFAULT_VIDEO_FRAMES = 10
+COREML_MANIFEST = "manifest.json"
 DECODE_WORKERS = 4
 # large videos on a network share: more parallel streams than this thrash the disks behind it
 VIDEO_WORKERS = 2
@@ -80,9 +86,10 @@ class ScanResult:
     agree: int = 0  # reference photos the best face agrees with (similarity >= AGREE_SIM)
 
 
-def _session(path: Path, side: int = 0) -> ort.InferenceSession:
+def _session(path: Path, side: int = 0, cache: Path | None = None) -> ort.InferenceSession:
     """side pins the input's open height and width and builds a Core ML program: a detector left with open
-    dimensions runs its upsampling on the CPU, between Core ML partitions, at about a quarter of the speed."""
+    dimensions runs its upsampling on the CPU, between Core ML partitions, at about a quarter of the speed.
+    cache, a folder of its own, keeps the model compiled for Core ML for the next session."""
     if not path.is_file():
         raise FileNotFoundError(f"model not found: {path}")
     options = ort.SessionOptions()
@@ -95,12 +102,82 @@ def _session(path: Path, side: int = 0) -> ort.InferenceSession:
                 options.add_free_dimension_override_by_name(dim, side)
         coreml["ModelFormat"] = "MLProgram"
     available = ort.get_available_providers()
-    providers: list[str | tuple[str, dict[str, str]]] = []
-    if "CoreMLExecutionProvider" in available:
-        providers.append(("CoreMLExecutionProvider", coreml))
-    if "CPUExecutionProvider" in available:
-        providers.append("CPUExecutionProvider")
-    return ort.InferenceSession(str(path), options, providers=providers)
+
+    def open_session(compiled: Path | None = None) -> ort.InferenceSession:
+        providers: list[str | tuple[str, dict[str, str]]] = []
+        if "CoreMLExecutionProvider" in available:
+            cached = {"ModelCacheDirectory": str(compiled)} if compiled else {}
+            providers.append(("CoreMLExecutionProvider", coreml | cached))
+        if "CPUExecutionProvider" in available:
+            providers.append("CPUExecutionProvider")
+        return ort.InferenceSession(str(path), options, providers=providers)
+
+    if cache is None or "CoreMLExecutionProvider" not in available:
+        return open_session()
+    st = path.stat()
+    # ORT keys its cache by the model's path alone and never drops an entry
+    key = (ort.__version__, platform.mac_ver()[0], str(path), st.st_ino, st.st_size, st.st_mtime_ns, side, coreml)
+    entry = cache / f"{path.stem}-{hashlib.sha256(repr(key).encode()).hexdigest()[:16]}"
+    try:
+        return _cached_session(entry, open_session)
+    except (OSError, Fail) as e:
+        # the cache only saves time: this session goes without it, the next builds it again
+        log.warning("Core ML cache for %s not used: %s", path.name, e)
+        _discard_entries(entry)
+        return open_session()
+
+
+def _cached_session(entry: Path, open_session: Callable[[Path], ort.InferenceSession]) -> ort.InferenceSession:
+    """A session on the model compiled in entry, compiled there first unless every file is as it was built. ORT
+    trusts any entry it finds, and a damaged one fails or crashes the process: the manifest, written once a session
+    has loaded the entry, marks it complete."""
+    manifest = entry / COREML_MANIFEST
+    try:
+        intact = json.loads(manifest.read_text()) == _cache_files(entry)
+    except (OSError, ValueError):
+        intact = False  # not built yet, or the manifest is cut short
+    if intact:
+        return open_session(entry)
+    _discard_entries(entry)  # an older model's entry, or one left half built
+    if entry.exists():
+        raise OSError(errno.EEXIST, "could not clear the Core ML cache entry", str(entry))
+    start = time.monotonic()
+    session = open_session(entry)
+    files = _cache_files(entry)
+    if not files:
+        log.warning("Core ML kept no compiled model in %s", entry)
+        return session
+    manifest.write_text(json.dumps(files))
+    log.info("compiled %s for Core ML in %s", entry.name, duration(time.monotonic() - start))
+    return session
+
+
+def _cache_files(entry: Path) -> dict[str, list[int]]:
+    manifest = entry / COREML_MANIFEST
+    stats = {f: f.stat() for f in entry.rglob("*") if f.is_file() and f != manifest}
+    return {str(f.relative_to(entry)): [st.st_size, st.st_mtime_ns] for f, st in stats.items()}
+
+
+def _discard_entries(entry: Path) -> None:
+    """Remove entry and its model's other entries beside it, and nothing else in that folder."""
+    stem = entry.name.rpartition("-")[0]
+    try:
+        beside = list(entry.parent.iterdir())
+    except OSError as e:
+        if not isinstance(e, FileNotFoundError):
+            log.warning("could not list %s: %s", entry.parent, e)
+        return
+    for old in beside:
+        if re.fullmatch(rf"{re.escape(stem)}-[0-9a-f]{{16}}", old.name):
+            _discard(old)
+
+
+def _discard(folder: Path) -> None:
+    def failed(_fn: object, path: str, e: BaseException) -> None:
+        if not isinstance(e, FileNotFoundError):
+            log.warning("could not remove %s: %s", path, e)
+
+    shutil.rmtree(folder, onexc=failed)
 
 
 def _nms(dets: np.ndarray, thresh: float) -> list[int]:
@@ -188,8 +265,8 @@ def similarity_transform(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
 class Recognizer:
     SIZE = 112
 
-    def __init__(self, model: Path) -> None:
-        self.session = _session(model)
+    def __init__(self, model: Path, cache: Path | None = None) -> None:
+        self.session = _session(model, cache=cache)
         self.input_name = self.session.get_inputs()[0].name
 
     def embed_many(self, img: np.ndarray, faces: list[Face]) -> np.ndarray:
@@ -216,12 +293,14 @@ def pack_models(pack: Path) -> tuple[Path, Path] | None:
 
 
 class FaceMatcher:
-    def __init__(self, model_dir: Path) -> None:
+    def __init__(self, model_dir: Path, cache: Path | None = None) -> None:
+        """cache keeps the recognizer compiled for Core ML, about 2 s a matcher. The detector would save a tenth of
+        that, and a damaged Core ML program can crash the process."""
         models = pack_models(model_dir)
         if models is None:
             raise FileNotFoundError(f"no detector + recognizer pair in {model_dir}")
         self.detector = Detector(models[0])
-        self.recognizer = Recognizer(models[1])
+        self.recognizer = Recognizer(models[1], cache)
         self.centroid: np.ndarray | None = None
         self.refs: np.ndarray | None = None  # kept reference embeddings, one row per photo
 

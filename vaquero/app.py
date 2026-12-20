@@ -108,7 +108,7 @@ from vaquero.settings import (
     SettingsDialog,
     trim_options,
 )
-from vaquero.remote import DEFAULT_PACK, JOURNAL, LOG_DIR, MODELS_DIR, RemoteError, parse_version
+from vaquero.remote import COREML_CACHE, DEFAULT_PACK, JOURNAL, LOG_DIR, MODELS_DIR, RemoteError, parse_version
 from vaquero.trim import TrimCancelled, TrimOptions, can_trim, trim_video
 from vaquero.engine import (
     DEFAULT_VIDEO_FRAMES,
@@ -719,7 +719,7 @@ class ScanWorker(Job):
 
     def run(self) -> None:
         try:
-            matcher = FaceMatcher(self.model_dir)
+            matcher = FaceMatcher(self.model_dir, COREML_CACHE)
             section("Reference face")
             matcher.load_references(self.refs)
             self.ref_count = matcher.ref_count

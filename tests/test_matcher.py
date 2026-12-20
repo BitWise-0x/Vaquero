@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from vaquero import engine
+from vaquero import engine, remote
 from vaquero.engine import Face, FaceMatcher, TransferCounts, list_media, scan, transfer_matches
 
 DIM = 512
@@ -256,7 +256,8 @@ def test_scan_worker_writes_the_report(photos, tmp_path: Path, monkeypatch: pyte
     photos(src, "alex.jpg", [(900.0, "alex")])
     photos(src / "2024", "sam.jpg", [(900.0, "sam")])
     photos(dest, "old.jpg", [(900.0, "alex")])
-    monkeypatch.setattr(ui, "FaceMatcher", lambda _model_dir: matcher())
+    caches: list[Path | None] = []
+    monkeypatch.setattr(ui, "FaceMatcher", lambda _model_dir, cache: caches.append(cache) or matcher())
 
     worker = ui.ScanWorker(tmp_path / "models", refs, src, dest, False, True, 10, report, 0.35)
     done: list[tuple[list, bool, int]] = []
@@ -266,6 +267,7 @@ def test_scan_worker_writes_the_report(photos, tmp_path: Path, monkeypatch: pyte
 
     results, cancelled, kept = done[0]
     assert (len(results), cancelled, kept) == (2, False, 4)
+    assert caches == [remote.COREML_CACHE]
     rows = sorted(csv.DictReader(report.open()), key=lambda r: r["path"])  # rows come in the order files finish
     assert [(r["result"], r["file"], r["faces"], r["ref_agree"], r["threshold"]) for r in rows] == [
         ("no match", "2024/sam.jpg", "1", "0/4", "0.35"),

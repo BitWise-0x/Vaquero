@@ -1,4 +1,5 @@
 import csv
+import json
 import os
 import shutil
 import subprocess
@@ -13,6 +14,7 @@ import pytest
 from vaquero import engine
 from vaquero.engine import (
     Conflict,
+    FaceMatcher,
     Transfer,
     TransferCounts,
     list_media,
@@ -333,3 +335,209 @@ def test_a_detector_pins_its_open_height_and_width_but_never_its_batch(
     engine._session(model, side=640)
 
     assert overrides == pinned
+
+
+class FakeCoreML:
+    """onnxruntime with Core ML: a session given a cache folder compiles its model there unless it finds it."""
+
+    COMPILED = Path("123/0_dynamic_nn/model")
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.builds = 0
+        self.opened: list[dict[str, str]] = []  # each session's Core ML options
+        self.fail = False  # a session given a cache folder fails to load
+        self.keep = True  # Core ML writes the compiled model into the cache folder
+        self.block_manifest = False  # a build leaves a folder where the manifest goes
+        fake = self
+
+        class Session:
+            def __init__(self, path: str, options: object = None, providers: list[object] | None = None) -> None:
+                coreml = next((p[1] for p in providers or [] if isinstance(p, tuple)), {})
+                fake.opened.append(dict(coreml))
+                folder = coreml.get("ModelCacheDirectory")
+                if folder is None:
+                    return
+                if fake.fail:
+                    raise engine.Fail("Failed to create MLModel")
+                if not (Path(folder) / fake.COMPILED).exists():
+                    fake.builds += 1
+                    if fake.keep:
+                        touch(Path(folder) / fake.COMPILED, b"compiled")
+                    if fake.block_manifest:
+                        (Path(folder) / engine.COREML_MANIFEST).mkdir()
+
+            def get_inputs(self) -> list[object]:
+                return [type("Input", (), {"name": "input.1", "shape": [1, 3, 112, 112]})()]
+
+        monkeypatch.setattr(engine.ort, "InferenceSession", Session)
+        monkeypatch.setattr(engine.ort, "get_available_providers", lambda: ["CoreMLExecutionProvider", "CPUExecutionProvider"])
+
+
+@pytest.fixture
+def coreml(monkeypatch: pytest.MonkeyPatch) -> FakeCoreML:
+    return FakeCoreML(monkeypatch)
+
+
+def test_a_cached_model_is_compiled_once_then_loaded(tmp_path: Path, coreml: FakeCoreML) -> None:
+    model, cache = touch(tmp_path / "w600k_r50.onnx"), tmp_path / "coreml"
+
+    engine._session(model, cache=cache)
+    engine._session(model, cache=cache)
+
+    (entry,) = cache.iterdir()
+    assert coreml.builds == 1
+    assert [o.get("ModelCacheDirectory") for o in coreml.opened] == [str(entry), str(entry)]
+    compiled = (entry / FakeCoreML.COMPILED).stat()
+    assert json.loads((entry / engine.COREML_MANIFEST).read_text()) == {
+        str(FakeCoreML.COMPILED): [compiled.st_size, compiled.st_mtime_ns]
+    }
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["new model", "same size, newer", "resized, same time", "copied over", "moved", "input pinned", "onnxruntime", "macos"],
+)
+def test_a_changed_model_onnx_runtime_or_macos_compiles_an_entry_in_place_of_the_old(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, coreml: FakeCoreML, change: str
+) -> None:
+    model, cache = touch(tmp_path / "w600k_r50.onnx"), tmp_path / "coreml"
+    engine._session(model, cache=cache)
+    (old,) = cache.iterdir()
+
+    side, mtime = 0, model.stat().st_mtime_ns
+    if change == "new model":
+        model.unlink()
+        touch(model, b"another model")
+    elif change == "same size, newer":
+        touch(model, b"y")
+        os.utime(model, ns=(mtime + 1_000_000_000, mtime + 1_000_000_000))
+    elif change == "resized, same time":
+        touch(model, b"xy")
+        os.utime(model, ns=(mtime, mtime))
+    elif change == "copied over":
+        shutil.copy2(model, tmp_path / "copy")
+        os.replace(tmp_path / "copy", model)
+    elif change == "moved":
+        (tmp_path / "pack").mkdir()
+        model = model.rename(tmp_path / "pack" / model.name)
+    elif change == "input pinned":
+        side = 640
+    elif change == "onnxruntime":
+        monkeypatch.setattr(engine.ort, "__version__", "99.0.0")
+    else:
+        monkeypatch.setattr(engine.platform, "mac_ver", lambda: ("99.0", ("", "", ""), "arm64"))
+    engine._session(model, side=side, cache=cache)
+
+    (new,) = cache.iterdir()
+    assert new != old
+    assert coreml.builds == 2
+
+
+@pytest.mark.parametrize(
+    "damage", ["file cut short", "file rewritten, same size", "file gone", "file added", "manifest cut short", "no manifest"]
+)
+def test_an_entry_not_as_it_was_built_is_compiled_again(tmp_path: Path, coreml: FakeCoreML, damage: str) -> None:
+    model, cache = touch(tmp_path / "w600k_r50.onnx"), tmp_path / "coreml"
+    engine._session(model, cache=cache)
+    (entry,) = cache.iterdir()
+    manifest = entry / engine.COREML_MANIFEST
+    built = manifest.read_text()
+
+    if damage == "file cut short":
+        (entry / FakeCoreML.COMPILED).write_bytes(b"com")
+    elif damage == "file rewritten, same size":
+        compiled = entry / FakeCoreML.COMPILED
+        mtime = compiled.stat().st_mtime_ns
+        compiled.write_bytes(b"COMPILED")
+        os.utime(compiled, ns=(mtime + 1_000_000_000, mtime + 1_000_000_000))
+    elif damage == "file gone":
+        (entry / FakeCoreML.COMPILED).unlink()
+    elif damage == "file added":
+        touch(entry / "123" / engine.COREML_MANIFEST)
+    elif damage == "manifest cut short":
+        manifest.write_text(built[:5])
+    else:
+        manifest.unlink()
+    engine._session(model, cache=cache)
+
+    assert coreml.builds == 2
+    assert [p.name for p in cache.iterdir()] == [entry.name]
+    assert json.loads(manifest.read_text()).keys() == json.loads(built).keys()
+
+
+@pytest.mark.parametrize(("failure", "says"), [("load", "Failed to create MLModel"), ("manifest", "Is a directory")])
+def test_a_cache_that_fails_gives_a_session_without_it_and_is_removed(
+    tmp_path: Path, coreml: FakeCoreML, caplog: pytest.LogCaptureFixture, failure: str, says: str
+) -> None:
+    model, cache = touch(tmp_path / "w600k_r50.onnx"), tmp_path / "coreml"
+    if failure == "load":
+        engine._session(model, cache=cache)
+        coreml.fail = True
+    else:
+        coreml.block_manifest = True
+
+    with caplog.at_level("WARNING", logger="vaquero"):
+        engine._session(model, cache=cache)
+
+    assert "ModelCacheDirectory" not in coreml.opened[-1]
+    assert list(cache.iterdir()) == []
+    assert f"Core ML cache for w600k_r50.onnx not used: {says}" in caplog.text.replace("[Errno 21] ", "")
+
+
+def test_only_the_models_own_entries_are_ever_removed(tmp_path: Path, coreml: FakeCoreML) -> None:
+    model, cache = touch(tmp_path / "w600k_r50.onnx"), tmp_path / "home"
+    kept = [touch(cache / "Documents" / "notes.txt"), touch(cache / "w600k_r50-notes")]
+    kept.append(touch(cache / "glintr100-0123456789abcdef"))  # another model's entry
+    engine._session(model, cache=cache)
+    model.write_bytes(b"another model")
+    engine._session(model, cache=cache)
+    coreml.fail = True
+    engine._session(model, cache=cache)
+
+    assert sorted(cache.rglob("*")) == sorted({*kept, cache / "Documents"})
+
+
+def test_an_entry_that_cannot_be_cleared_is_never_compiled_over(tmp_path: Path, coreml: FakeCoreML) -> None:
+    model, cache = touch(tmp_path / "w600k_r50.onnx"), tmp_path / "coreml"
+    engine._session(model, cache=cache)
+    (entry,) = cache.iterdir()
+    (entry / FakeCoreML.COMPILED).write_bytes(b"com")
+    locked = entry / FakeCoreML.COMPILED.parent
+    locked.chmod(0o500)
+    try:
+        engine._session(model, cache=cache)
+    finally:
+        locked.chmod(0o700)
+
+    assert "ModelCacheDirectory" not in coreml.opened[-1]
+    assert coreml.builds == 1
+
+
+def test_an_entry_core_ml_left_empty_is_never_marked_complete(
+    tmp_path: Path, coreml: FakeCoreML, caplog: pytest.LogCaptureFixture
+) -> None:
+    model, cache = touch(tmp_path / "w600k_r50.onnx"), tmp_path / "coreml"
+    coreml.keep = False
+
+    with caplog.at_level("WARNING", logger="vaquero"):
+        engine._session(model, cache=cache)
+        engine._session(model, cache=cache)
+
+    assert coreml.builds == 2  # tried again, not trusted
+    assert [o.get("ModelCacheDirectory") is not None for o in coreml.opened] == [True, True]
+    assert not list(cache.rglob(engine.COREML_MANIFEST))
+    assert "not used" not in caplog.text
+
+
+@pytest.mark.parametrize("cached", [True, False])
+def test_only_the_recognizer_is_given_the_cache(tmp_path: Path, coreml: FakeCoreML, cached: bool) -> None:
+    pack = tmp_path / "buffalo_l"
+    touch(pack / "det_10g.onnx")
+    touch(pack / "w600k_r50.onnx")
+    cache = tmp_path / "coreml"
+
+    FaceMatcher(pack, cache if cached else None)
+
+    given = [o for o in coreml.opened if "ModelCacheDirectory" in o]
+    assert given == ([{"ModelCacheDirectory": str(next(cache.iterdir()))}] if cached else [])
+    assert {"ModelFormat": "MLProgram"} in coreml.opened  # the detector, as before

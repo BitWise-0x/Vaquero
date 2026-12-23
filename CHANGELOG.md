@@ -2,6 +2,19 @@
 
 <!-- version list -->
 
+## v0.36.1 (2026-12-23)
+
+### Bug Fixes
+
+- **trim**: Restart a stalled export up to three times
+  ([`afb3c29`](https://github.com/BitWise-0x/Vaquero/commit/afb3c292c275d86329ab327b4b5c51e1a9c96ed4))
+
+### Documentation
+
+- Screenshots at 0.36.0, trim times and defaults, new log messages
+  ([`a6aaa05`](https://github.com/BitWise-0x/Vaquero/commit/a6aaa05b52816e03cdacb681cfa9c3a5ca21f490))
+
+
 ## v0.36.0 (2026-12-23)
 
 ### Bug Fixes

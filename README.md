@@ -106,7 +106,7 @@ Pick the reference photos, a folder to scan and a destination, then **Scan**. Ch
 - **Photos and videos**: JPEG, HEIC, PNG and more; videos are checked on evenly spaced frames (one every 30 seconds by default, at least 10 per video)
 - **Subfolders**: optional; hidden folders and the destination are skipped
 - **Live threshold**: change it after a scan and the matches update without rescanning
-- **Trim videos to the person**: Round up cuts each matched video down to the stretches the person is in, in HEVC or H.264, keeping its capture date
+- **Trim videos to the person**: Round up cuts each matched video down to the shots the person is in, also while their face is out of view, in HEVC or H.264, keeping its capture date
 - **Lookalikes flagged**: borderline matches are marked `review`
 - **Copy or move**: with keep-both or overwrite when a name is taken; an overwritten file goes to the Trash, and one that cannot is kept beside the new one
 - **Undo**: **Edit > Undo** puts the last copy or move back

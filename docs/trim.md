@@ -31,7 +31,7 @@ The **Trim** section of the log shows the settings in use, one progress bar for 
 - Nothing is written for a video when no frame shows the person, or when its trim is cancelled.
 - Undo of the copy or move leaves trimmed videos in place.
 - A video the destination already had, or one the copy or move failed to place, is not trimmed.
-- While it is written, the new video is a hidden `.vaquero-trim.partial.mp4` in the same folder; it is removed when the trim ends, or by the next trim into that folder if Vaquero was force quit.
+- While it is made, its parts are in a hidden `.vaquero-trim.partial` folder in the same place, which takes up to about twice the size of the finished video. The folder is removed when the trim ends, or by the next trim into that place if Vaquero was force quit.
 
 ## Settings
 
@@ -47,7 +47,7 @@ The **Trim** section of the log shows the settings in use, one progress bar for 
 
 ## How long it takes
 
-Trim checks the whole video at the **Finding the person** rate, then six frames a second around each sighting. A video up to a minute long is checked at six a second throughout. The more the person appears, the longer it takes: an 87-minute 1080p film with the person in about half of it takes about 15 minutes on an M1 Max. [How it works](how-it-works.md#trim) has the details.
+Trim checks the whole video at the **Finding the person** rate, then six frames a second where the person appears and leaves. A video up to a minute long is checked at six a second throughout. The more the person appears, the longer it takes: an 88-minute 720p film with the person in half of it takes about five and a half minutes on an M1 Max. [How it works](how-it-works.md#trim) has the details.
 
 ## Limits
 

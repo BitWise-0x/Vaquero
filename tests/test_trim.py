@@ -4,6 +4,7 @@ import logging
 import os
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -175,6 +176,71 @@ def test_a_long_video_is_searched_coarse_then_fine(tmp_path: Path, bright_is_the
     assert seen == sorted(seen) and seen[-1] <= trim.SCORE_SHARE
 
 
+def test_with_a_margin_only_the_edges_are_searched_closely_and_the_stretches_stay_the_same(
+    tmp_path: Path, bright_is_the_person: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    video = make_video(tmp_path / "long.mp4", 100, 12, (20.4, 71.7))
+    looked: list[int] = []
+    real = trim._matches
+    monkeypatch.setattr(trim, "_matches", lambda *args: (looked.append(1), real(*args))[1])
+
+    got = search(video, margin=0.5).stretches
+    few = len(looked)
+    looked.clear()
+    monkeypatch.setattr(trim, "edges", lambda hits, end, reach, joined: (trim.windows(hits, end, reach), []))
+    full = search(video, margin=0.5).stretches
+
+    assert got == [pytest.approx(x, abs=1 / trim.FINE_FPS) for x in full]
+    assert few < 150 < 300 < len(looked)
+
+
+def test_edges_are_the_step_before_and_after_each_run() -> None:
+    ranges, filled = trim.edges([10.0, 11.0, 12.0, 13.6, 30.0], 30.5, 1.0, 1.5)
+
+    assert [(round(a, 1), round(b, 1)) for a, b in ranges] == [(9.0, 10.0), (12.0, 13.0), (13.0, 13.6), (13.6, 14.6), (29.0, 30.0), (30.0, 30.5)]
+    assert max(b - a for a, b in zip(filled, filled[1:]) if a < 12.0) <= 1 / trim.FINE_FPS + 1e-6
+    assert not [t for t in filled if 12.0 < t < 13.6]
+
+
+def test_parts_cover_the_video_on_the_sampling_grid() -> None:
+    assert trim._parts(15.0, 1.0) == [(0.0, float("inf"))]
+    parts = trim._parts(600.5, 0.5)
+    assert len(parts) == 2 * trim.LANES and parts[0][0] == 0.0 and parts[-1][1] == float("inf")
+    assert all(a % 2 == 0 for a, _ in parts)
+    assert all(b == pytest.approx(c, abs=0.01) for (_, b), (c, _) in zip(parts, parts[1:]))
+
+
+@pytest.mark.parametrize("factor", [3.0, 40.0])
+def test_a_container_claiming_far_too_much_is_searched_from_the_start(
+    tmp_path: Path, bright_is_the_person: None, monkeypatch: pytest.MonkeyPatch, factor: float
+) -> None:
+    video = make_video(tmp_path / "short.mp4", 40, 6, (30.0, 33.0))
+    monkeypatch.setattr(Recounted, "factor", factor)
+    monkeypatch.setattr(trim.cv2, "VideoCapture", Recounted)
+
+    found = search(video)
+
+    assert found.length == pytest.approx(40, abs=0.3)
+    assert len(found.stretches) == 1 and 29.8 <= found.stretches[0][0] <= 30.0
+
+
+def test_a_matcher_failure_in_one_part_ends_the_search_with_that_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = []
+
+    def fail(*_: object) -> bool:
+        calls.append(1)
+        if len(calls) == 5:
+            raise RuntimeError("model failed")
+        return False
+
+    monkeypatch.setattr(trim, "_matches", fail)
+    with pytest.raises(RuntimeError, match="model failed"):
+        search(make_video(tmp_path / "long.mp4", 100, 6, (0.0, 1.0)))
+    assert not [t for t in threading.enumerate() if t.name.startswith("trim")]
+
+
 def test_cancelling_the_search_stops_it(tmp_path: Path, bright_is_the_person: None) -> None:
     video = make_video(tmp_path / "short.mp4", 2, 12, (0.0, 2.0))
     with pytest.raises(TrimCancelled):
@@ -211,6 +277,53 @@ def test_a_file_that_is_not_a_video_is_an_error(tmp_path: Path) -> None:
     bad.write_bytes(b"not a video" * 100)
     with pytest.raises(OSError):
         search(bad)
+
+
+def test_a_part_whose_seek_lands_late_is_not_missed(
+    tmp_path: Path, bright_is_the_person: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    video = make_video(tmp_path / "vfr.mp4", 120, 6, (61.0, 75.0))
+
+    class Late(Recounted):
+        """Every seek but one to the start lands at 85 s, as in some variable frame rate videos."""
+
+        factor = 1.0
+
+        def set(self, prop: int, value: float) -> bool:
+            return self.cap.set(prop, 85_000 if value > 0 else 0)
+
+    monkeypatch.setattr(trim.cv2, "VideoCapture", Late)
+    shown: list[float] = []
+
+    found = find_person(None, video, 0.35, shown.append, lambda: False, margin=0.5)  # type: ignore[arg-type]
+
+    assert trim._seek(Late(str(video)), 60.0) is trim.Landing.LATE
+    assert len(found.stretches) == 1
+    start, end = found.stretches[0]
+    assert 60.2 <= start <= 61.0 and 75.0 <= end <= 75.9
+    assert shown == sorted(shown)
+
+
+def test_a_video_damaged_in_the_middle_keeps_only_what_comes_before(
+    tmp_path: Path, bright_is_the_person: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    video = make_video(tmp_path / "hole.mp4", 120, 6, (10.0, 100.0))
+
+    class Holed(Recounted):
+        """Decoding stops at 50 s; a seek past the damage reads on."""
+
+        factor = 1.0
+
+        def grab(self) -> bool:
+            ok = self.cap.grab()
+            return ok and not 50.0 <= self.cap.get(cv2.CAP_PROP_POS_MSEC) / 1000 < 55.0
+
+    monkeypatch.setattr(trim.cv2, "VideoCapture", Holed)
+
+    found = search(video, margin=0.5)
+
+    assert 49.5 <= found.length <= 50.2
+    assert len(found.stretches) == 1 and all(a < b <= found.length for a, b in found.stretches)
 
 
 @needs_ffmpeg
@@ -305,6 +418,127 @@ def test_the_audio_carries_nothing_hidden_from_before_each_cut(tmp_path: Path) -
     (audio,) = asset.tracksWithMediaType_(AVF.AVMediaTypeAudio)
     assert len([s for s in audio.segments() if not s.isEmpty()]) == 1  # one edit, not one per cut
     assert trim.has_audio(dst) and not trim.has_audio(silent)
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("fmt", trim.Format)
+def test_picture_and_sound_stay_together_over_many_cuts(tmp_path: Path, fmt: trim.Format) -> None:
+    silent = make_video(tmp_path / "silent.mp4", 40, 30, (0.0, 40.0))
+    src = tmp_path / "src.mp4"
+    ffmpeg("-i", str(silent), "-f", "lavfi", "-i", "sine=440:r=48000:d=40", "-c:v", "copy", "-c:a", "aac", str(src))
+    keep = [(k + 0.013, k + 0.527) for k in range(0, 40, 2)]  # each encodes to most of a frame more than its length
+
+    dst = export(src, keep, tmp_path / "out.mp4", lambda _: None, lambda: False, fmt)
+
+    asset = AVF.AVURLAsset.URLAssetWithURL_options_(NSURL.fileURLWithPath_(str(dst)), None)
+    (video,), (audio,) = (asset.tracksWithMediaType_(m) for m in (AVF.AVMediaTypeVideo, AVF.AVMediaTypeAudio))
+    seen, heard = (trim.CMTimeGetSeconds(t.timeRange().duration) for t in (video, audio))
+    assert seen == pytest.approx(heard, abs=0.03) and 0 <= seen - sum(b - a for a, b in keep) <= len(keep) / 30
+    assert len(video.formatDescriptions()) == 1
+
+
+@needs_ffmpeg
+def test_a_stretch_past_the_end_of_the_sound_is_written_without_it(tmp_path: Path) -> None:
+    silent = make_video(tmp_path / "silent.mp4", 6, 30, (0.0, 6.0))
+    src = tmp_path / "src.mp4"
+    ffmpeg("-i", str(silent), "-f", "lavfi", "-i", "sine=440:r=48000:d=2", "-c:v", "copy", "-c:a", "aac", str(src))
+
+    dst = export(src, [(4.0, 5.0)], tmp_path / "out.mp4", lambda _: None, lambda: False)
+
+    assert duration(dst) == pytest.approx(1.0, abs=0.05)
+
+
+@needs_ffmpeg
+def test_a_portrait_video_stays_upright(tmp_path: Path) -> None:
+    flat = make_video(tmp_path / "flat.mp4", 4, 30, (0.0, 4.0))
+    src = tmp_path / "src.mp4"
+    ffmpeg("-display_rotation", "90", "-i", str(flat), "-c", "copy", str(src))
+
+    dst = export(src, [(0.0, 1.0), (2.0, 3.0)], tmp_path / "out.mp4", lambda _: None, lambda: False)
+
+    def turned(path: Path) -> tuple[float, ...]:
+        asset = AVF.AVURLAsset.URLAssetWithURL_options_(NSURL.fileURLWithPath_(str(path)), None)
+        return tuple(asset.tracksWithMediaType_(AVF.AVMediaTypeVideo)[0].preferredTransform())[:4]
+
+    height, width = frames(flat)[0].shape[:2]
+    assert turned(src) != turned(flat) and turned(dst) == turned(flat)  # turned in the picture itself
+    assert frames(dst)[0].shape[:2] == (width, height)
+
+
+def test_a_failed_stretch_ends_the_export_with_its_error_and_leaves_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    video = make_video(tmp_path / "src.mp4", 20, 30, (0.0, 20.0))
+    real, started, finished = trim._encode, [], []
+
+    def encode(name, comp, preset, out, *args, **kw) -> None:
+        started.append(out.name)
+        if out.name == "1.mp4":
+            raise OSError("disk full")
+        real(name, comp, preset, out, *args, **kw)
+        finished.append(out.name)
+
+    monkeypatch.setattr(trim, "_encode", encode)
+
+    with pytest.raises(OSError, match="disk full"):
+        export(video, [(k, k + 0.8) for k in range(20)], tmp_path / "out.mp4", lambda _: None, lambda: False)
+
+    assert "joined.mp4" not in started and len(finished) < 10  # the queued ones end at once
+    assert [p.name for p in tmp_path.iterdir()] == ["src.mp4"]
+
+
+def test_a_leftover_folder_that_reports_errors_as_it_goes_is_cleared(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    video = make_video(tmp_path / "src.mp4", 2, 30, (0.0, 2.0))
+    (tmp_path / trim.PARTIAL).mkdir()
+    real = shutil.rmtree
+
+    def rmtree(path, ignore_errors: bool = False) -> None:  # as on exFAT, where ._ files go with their file
+        real(path, ignore_errors=True)
+        if not ignore_errors:
+            raise FileNotFoundError("._0.mp4")
+
+    monkeypatch.setattr(trim.shutil, "rmtree", rmtree)
+
+    assert export(video, [(0.0, 1.0)], tmp_path / "out.mp4", lambda _: None, lambda: False).is_file()
+
+
+def test_a_stretch_past_the_last_frame_is_left_out(tmp_path: Path) -> None:
+    video = make_video(tmp_path / "src.mp4", 5, 30, (0.0, 5.0))
+
+    dst = export(video, [(1.0, 2.0), (5.02, 5.3)], tmp_path / "out.mp4", lambda _: None, lambda: False)
+
+    assert duration(dst) == pytest.approx(1.0, abs=0.05)
+
+
+@needs_ffmpeg
+def test_the_sound_of_a_video_starting_after_zero_is_cut_with_its_picture(tmp_path: Path) -> None:
+    silent = make_video(tmp_path / "silent.mp4", 10, 30, (0.0, 10.0))
+    src = tmp_path / "src.mp4"  # the picture starts at 2 s, the tone at 5 s: 3 s into the picture
+    ffmpeg(
+        "-itsoffset", "2", "-i", str(silent), "-f", "lavfi", "-i", "sine=440:r=48000:d=12",
+        "-af", "volume=0:enable='lt(t,5)'", "-c:v", "copy", "-c:a", "aac", str(src),
+    )
+
+    dst = export(src, [(2.0, 4.0)], tmp_path / "out.mp4", lambda _: None, lambda: False)
+
+    raw = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(dst), "-f", "s16le", "-ac", "1", "-ar", "8000", "-"], capture_output=True, check=True
+    ).stdout
+    loud = np.flatnonzero(np.abs(np.frombuffer(raw, np.int16)) > 500)
+    assert loud[0] / 8000 == pytest.approx(1.0, abs=0.05)
+
+
+def test_what_a_force_quit_left_is_cleared(tmp_path: Path) -> None:
+    video = make_video(tmp_path / "src.mp4", 2, 30, (0.0, 2.0))
+    (tmp_path / trim.PARTIAL).mkdir()
+    (tmp_path / trim.PARTIAL / "0.mp4").write_bytes(b"old")
+    (tmp_path / f"{trim.PARTIAL}.mp4.sb-1a2b-otherTracks.mp4").write_bytes(b"old")
+
+    export(video, [(0.0, 1.0)], tmp_path / "out.mp4", lambda _: None, lambda: False)
+
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["out.mp4", "src.mp4"]
 
 
 def test_h264_is_offered_for_older_players(tmp_path: Path) -> None:
@@ -430,7 +664,8 @@ def test_a_stalled_export_is_started_again_until_its_last_try(tmp_path: Path, mo
 
     dst = export(video, [(0.0, 1.0)], tmp_path / "out.mp4", lambda _: None, lambda: False)
 
-    assert len(calls) == trim.EXPORT_TRIES and duration(dst) == pytest.approx(1.0, abs=0.05)
+    assert len(calls) == trim.EXPORT_TRIES + 1  # the last is the join
+    assert duration(dst) == pytest.approx(1.0, abs=0.05)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["out.mp4", "src.mp4"]
 
 

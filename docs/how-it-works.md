@@ -18,15 +18,15 @@ Everything runs on your Mac. No photo, face or log leaves it. The network is use
 ## Trim
 
 1. **Coarse pass**: one frame a second through the whole video (every 2 seconds or every half second, per Settings), each scored like a scan's frames. A frame counts when any face in it is at or above the threshold.
-2. **Fine pass**: six frames a second, one coarse step either side of each coarse hit. A video up to a minute long gets the fine pass throughout.
+2. **Fine pass**: six frames a second, one coarse step before the person appears and after they leave. With no margin, around every coarse hit. A video up to a minute long gets the fine pass throughout.
 3. **Stretches**: fine hits no more than two samples apart join into one stretch, kept with a fraction of a second either side, plus the margin from Settings (half a second by default). With a margin, stretches left less than a second apart are joined.
-4. **Export**: AVFoundation joins the stretches back to back, video and audio only, and encodes them as HEVC or H.264 at its highest-quality preset, with the original's capture date, location, title and file date. The file is written under a hidden name and takes its real name only when complete. An export whose progress and file both stay still for a minute is started once more.
+4. **Export**: AVFoundation encodes each stretch as HEVC or H.264 at its highest-quality preset, up to three at a time, then the sound, and joins them back to back without encoding again: video and audio only, with the original's capture date, location, title and file date. The parts are written in a hidden folder, and the video takes its real name only when complete. A part whose progress and file both stay still for a minute is started again, up to three times.
 
 ## Performance
 
 Both models run on the Neural Engine and GPU through Core ML. Files are read and decoded on four threads and the models run on two, ahead of the file being reported: reading, decoding and recognition overlap. The recognizer is compiled for Core ML once and kept for later scans, which load it in under half a second.
 
-On an M1 Max, a scan of 12-megapixel JPEGs runs at about 40 photos a second. HEIC photos take longer to decode. Trimming an 87-minute 1080p film with the person in about half of it takes about 15 minutes; the fine pass and the export grow with how much the person appears.
+On an M1 Max, a scan of 12-megapixel JPEGs runs at about 40 photos a second. HEIC photos take longer to decode. Trimming an 88-minute 720p film with the person in half of it takes about five and a half minutes, and higher resolutions take longer; the fine pass and the export grow with how much the person appears.
 
 Folder listing reads each folder once, with no per-file lookups.
 

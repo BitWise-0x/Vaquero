@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.36.2 (2026-12-23)
+
+### Bug Fixes
+
+- **trim**: Finish trims of long videos, and search them about four times faster
+  ([`d4d893d`](https://github.com/BitWise-0x/Vaquero/commit/d4d893dc79e92fe7e208c4eb60c7e8b8b79a3284))
+
+
 ## v0.36.1 (2026-12-23)
 
 ### Bug Fixes

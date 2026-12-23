@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.38.0 (2026-12-23)
+
+### Features
+
+- **trim**: Keep whole shots and the faceless shots between them, with settings for both
+  ([`67f322e`](https://github.com/BitWise-0x/Vaquero/commit/67f322e6322c5b3d449842836c891521ab145f40))
+
+
 ## v0.37.0 (2026-12-23)
 
 ### Features

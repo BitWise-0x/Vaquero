@@ -49,6 +49,8 @@ QPushButton, QToolButton {{
 QPushButton:hover, QToolButton:hover {{ border-color: {SIGNAL}; color: {SIGNAL}; }}
 QPushButton:pressed, QToolButton:pressed {{ background: {LINE}; }}
 QPushButton:disabled, QToolButton:disabled {{ color: {DIM}; border-color: {LINE}; background: {SURFACE}; }}
+QLabel:disabled, QCheckBox:disabled {{ color: {DIM}; }}
+QComboBox:disabled {{ color: {DIM}; border-color: {LINE}; background: {SURFACE}; }}
 QPushButton:default {{ border-color: {SIGNAL_DIM}; }}
 QToolButton {{ padding: 0; font-weight: 600; }}
 QCheckBox {{ spacing: 6px; }}
@@ -57,6 +59,8 @@ QCheckBox::indicator {{
 }}
 QCheckBox::indicator:hover {{ border-color: {SIGNAL}; }}
 QCheckBox::indicator:checked {{ background: {SIGNAL}; border-color: {SIGNAL}; image: url("{check_icon}"); }}
+QCheckBox::indicator:disabled {{ border-color: {LINE}; background: {SURFACE}; }}
+QCheckBox::indicator:checked:disabled {{ background: {SIGNAL_DIM}; }}
 QGroupBox {{
     border: 1px solid {LINE_STRONG}; border-radius: 8px; margin-top: 12px; padding: 14px 10px 8px 10px;
 }}

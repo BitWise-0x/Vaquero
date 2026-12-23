@@ -22,7 +22,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter
 from PySide6.QtCore import QBuffer, QIODevice, QPoint, QSettings, QTimer
-from PySide6.QtWidgets import QApplication, QDialog, QGroupBox
+from PySide6.QtWidgets import QApplication, QDialog, QGroupBox, QScrollArea
 
 from vaquero import app as ui
 from vaquero import remote
@@ -342,6 +342,9 @@ def main() -> None:
         settings.macos.login_item_status = lambda: settings.macos.LOGIN_OFF
         def settings_shots() -> None:
             dialog = next(x for x in qa.topLevelWidgets() if isinstance(x, QDialog) and x.isVisible())
+            page = dialog.findChild(QScrollArea)  # whole, however small the offscreen screen is
+            dialog.resize(560, dialog.height() + page.verticalScrollBar().maximum())
+            QApplication.processEvents()
             trim_box = next(b for b in dialog.findChildren(QGroupBox) if b.title() == "Trim")
             grab(qa, trim_box, "settings-trim.png")
             dialog_shot("settings.png")

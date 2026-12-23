@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QSettings, Qt, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QToolButton,
     QVBoxLayout,
@@ -89,13 +90,25 @@ class _Checked(QObject):
     done = Signal(object, object)  # {field: FolderState}, Full Disk Access (bool | None)
 
 
+class WheelPasses(QObject):
+    """Sends the wheel over a control to the page around it: scrolling past a menu must not change it."""
+
+    def eventFilter(self, _watched: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt naming)
+        if event.type() != QEvent.Type.Wheel:
+            return False
+        event.ignore()
+        return True
+
+
 class SettingsDialog(QDialog):
     def __init__(self, window: Window) -> None:
         super().__init__(window)
         self.window_ = window
         self.settings = window.settings
         self.setWindowTitle("Settings")
-        layout = QVBoxLayout(self)
+        page = QWidget()
+        page.setObjectName("page")
+        layout = QVBoxLayout(page)
         layout.addWidget(self._general())
         layout.addWidget(self._trim())
         layout.addWidget(self._access())
@@ -103,8 +116,25 @@ class SettingsDialog(QDialog):
         layout.addWidget(self._maintenance())
         close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         close.rejected.connect(self.reject)
-        layout.addWidget(close)
-        self.resize(560, self.heightForWidth(560))  # at 0 high, a wrapped line comes out cut short
+        scroll = QScrollArea()  # taller than a small laptop's screen
+        scroll.setStyleSheet("QScrollArea, #page { background: transparent; border: none; }")
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(page)
+        self.wheel = WheelPasses(self)
+        for control in (*page.findChildren(QComboBox), *page.findChildren(QSpinBox)):
+            control.installEventFilter(self.wheel)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        outer.addWidget(scroll)
+        foot = QHBoxLayout()
+        foot.setContentsMargins(12, 4, 12, 12)
+        foot.addWidget(close)
+        outer.addLayout(foot)
+        page.ensurePolished()
+        tall = layout.heightForWidth(560) + foot.sizeHint().height()
+        self.resize(560, min(tall, window.screen().availableGeometry().height() - 40))
         self._check_access()
 
     # General
@@ -196,7 +226,7 @@ class SettingsDialog(QDialog):
             self.trim_search, "Thorough catches brief scenes, in twice the time."
         ))
         form.addRow("Extra around each scene", self._hinted(
-            self.trim_margin, "Video kept before and after each scene. Used with whole shots off."
+            self.trim_margin, "Used with whole shots off."
         ))
         self.trim_whole = self._choice(TRIM_WHOLE_KEY, TRIM_WHOLES, float, TrimOptions.whole_shot)
         self.trim_between = QCheckBox("Keep faceless shots in between")

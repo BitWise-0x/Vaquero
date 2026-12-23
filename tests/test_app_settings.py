@@ -145,6 +145,33 @@ def test_the_trim_settings_save_what_is_picked(tmp_path: Path, monkeypatch: pyte
         window.status_item.timer.stop()
 
 
+def test_settings_fit_the_screen_and_scrolling_over_a_menu_does_not_change_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtWidgets import QApplication
+
+    from vaquero.settings import SettingsDialog
+
+    ini = str(tmp_path / "vaquero.ini")
+    monkeypatch.setattr(ui, "QSettings", lambda *_: QSettings(ini, QSettings.Format.IniFormat))
+    app = QApplication.instance() or QApplication([])
+    window = ui.Window()
+    try:
+        dialog = SettingsDialog(window)
+        assert dialog.height() < window.screen().availableGeometry().height()
+        before = dialog.trim_whole.currentIndex()
+        for turn in (-120, 120):
+            app.sendEvent(dialog.trim_whole, QWheelEvent(
+                QPointF(5, 5), QPointF(5, 5), QPoint(), QPoint(0, turn), Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False,
+            ))
+            assert dialog.trim_whole.currentIndex() == before
+    finally:
+        window.status_item.timer.stop()
+
+
 def test_the_trim_info_button_opens_the_trim_page(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from PySide6.QtWidgets import QApplication, QGroupBox, QToolButton
 

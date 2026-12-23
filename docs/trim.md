@@ -20,7 +20,8 @@ The **Trim** section of the log shows the settings in use, one progress bar for 
 ## What it keeps
 
 - Every stretch where the person is on screen, including frames that show them with other people.
-- The original's audio, cut with the picture to within a frame.
+- Half a second before and after each stretch by default. Stretches less than a second apart after that are joined.
+- The original's audio, cut with the picture to within a frame. The log says whether the new video has audio.
 - The original's capture date, location and title.
 
 ## The new video
@@ -42,7 +43,7 @@ The **Trim** section of the log shows the settings in use, one progress bar for 
 |---|---|---|
 | Video format | HEVC | HEVC for smaller files, H.264 for older devices and players |
 | Finding the person | Standard | A frame each second; every 2 seconds (Fast); every half second (Thorough, about twice as long) |
-| Extra around each scene | None | Half a second or one second kept before and after each stretch |
+| Extra around each scene | Half a second | Kept before and after each stretch: half a second, one second, or none to cut tight |
 
 ## How long it takes
 

@@ -109,7 +109,7 @@ from vaquero.settings import (
     trim_options,
 )
 from vaquero.remote import COREML_CACHE, DEFAULT_PACK, JOURNAL, LOG_DIR, MODELS_DIR, RemoteError, parse_version
-from vaquero.trim import TrimCancelled, TrimOptions, can_trim, trim_video
+from vaquero.trim import TrimCancelled, TrimOptions, can_trim, has_audio, trim_video
 from vaquero.engine import (
     DEFAULT_FRAME_EVERY,
     MIN_VIDEO_FRAMES,
@@ -247,8 +247,8 @@ alongside others kept. The new video is saved beside the placed one in the desti
 as it is, and the new video keeps its capture date. Trim uses the scan's reference photos and the current match
 threshold. By default it looks at one frame a second through the whole video, then six a second around each sighting,
 so a long video takes a few minutes. Cancel stops the pass, and the video being trimmed gets nothing written.
-<b>Vaquero &gt; Settings</b> sets the format (HEVC or H.264), how often the whole video is checked and a margin kept
-around each stretch. Undo leaves trimmed videos in place. <a href="{trim_url}">More on the website</a>, with screenshots.</p>
+<b>Vaquero &gt; Settings</b> sets the format (HEVC or H.264), how often the whole video is checked and the margin kept
+around each stretch (half a second by default). Undo leaves trimmed videos in place. <a href="{trim_url}">More on the website</a>, with screenshots.</p>
 
 <h3>Undo</h3>
 <p><b>Edit &gt; Undo</b> (<b>⌘Z</b>) reverses the last copy or move: moved files go back to where they were, copies go to
@@ -904,8 +904,8 @@ class TrimWorker(Job):
                     continue
                 dst, keep = result
                 length = sum(b - a for a, b in keep)
-                log.info("trimmed to %s, %s in %s · %s", clock(length), plural(len(keep), "stretch"),
-                         duration(time.monotonic() - began), dst.name, extra={"link": dst, "link_text": dst.name})
+                log.info("trimmed to %s, %s, %s, in %s · %s", clock(length), plural(len(keep), "stretch"),
+                         "with audio" if has_audio(dst) else "no audio", duration(time.monotonic() - began), dst.name, extra={"link": dst, "link_text": dst.name})
                 trimmed += 1
             log.info("trim took %s", duration(time.monotonic() - started))
             self._emit_end(self.finished, TrimCounts(trimmed, empty, failed, n), self._cancel)

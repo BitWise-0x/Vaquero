@@ -123,6 +123,14 @@ def test_a_margin_widens_stretches_and_joins_those_it_makes_touch() -> None:
                    (pytest.approx(20.0 - trim.PAD - 0.5), pytest.approx(20.0 + step + trim.PAD + 0.5))]
 
 
+def test_a_margin_joins_stretches_left_within_a_second_and_no_margin_never_does() -> None:
+    step = 1 / 6
+    hits = [10.0, 12.2, 15.0]  # 0.9 s apart, then 1.5 s, once widened by half a second
+
+    assert len(stretches(hits, step, 30.0)) == 3
+    assert [round(a, 2) for a, _ in stretches(hits, step, 30.0, margin=0.5)] == [9.42, 14.42]
+
+
 def test_windows_reach_one_coarse_step_and_merge() -> None:
     assert windows([10.0, 11.0, 30.0], 100.0, 1.0) == [(9.0, 12.0), (29.0, 31.0)]
     assert windows([10.0], 100.0, 2.0) == [(8.0, 12.0)]
@@ -283,6 +291,20 @@ def test_the_trimmed_video_keeps_the_source_metadata(tmp_path: Path) -> None:
     values = {str(item.commonKey()): str(item.value()) for item in asset.metadata() if item.commonKey()}
     assert values.get("title") == "Beach"
     assert values.get("creationDate", "").startswith("2019-03-04")
+
+
+@needs_ffmpeg
+def test_the_audio_carries_nothing_hidden_from_before_each_cut(tmp_path: Path) -> None:
+    silent = make_video(tmp_path / "silent.mp4", 20, 30, (0.0, 20.0))
+    src = tmp_path / "src.mp4"
+    ffmpeg("-i", str(silent), "-f", "lavfi", "-i", "sine=440:r=48000:d=20", "-ac", "2", "-c:v", "copy", "-c:a", "aac", str(src))
+
+    dst = export(src, [(3.1, 5.3), (8.02, 9.5), (12.4, 14.9)], tmp_path / "out.mp4", lambda _: None, lambda: False)
+
+    asset = AVF.AVURLAsset.URLAssetWithURL_options_(NSURL.fileURLWithPath_(str(dst)), None)
+    (audio,) = asset.tracksWithMediaType_(AVF.AVMediaTypeAudio)
+    assert len([s for s in audio.segments() if not s.isEmpty()]) == 1  # one edit, not one per cut
+    assert trim.has_audio(dst) and not trim.has_audio(silent)
 
 
 def test_h264_is_offered_for_older_players(tmp_path: Path) -> None:

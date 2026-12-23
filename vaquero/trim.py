@@ -31,6 +31,7 @@ TRIM_EXTS = {".mov", ".mp4", ".m4v"}
 FINE_FPS = 6.0
 SHORT_VIDEO = 60.0  # videos up to this long get the fine pass throughout
 PAD = 0.08  # seconds kept on each side of a stretch, under one frame of slack at 6 fps
+JOIN_GAP = 1.0  # with a margin, stretches this close after it are joined: a cut under a second reads as a glitch
 SCORE_SHARE = 0.85  # share of the progress bar the face passes take; the export takes the rest
 SEEK_SLACK = 0.05  # a seek landing later than this past its target is retried from earlier
 STALL_SECONDS = 60.0  # an export whose progress and file both stay still this long is restarted once
@@ -57,7 +58,7 @@ COARSE_FPS = {Search.FAST: 0.5, Search.STANDARD: 1.0, Search.THOROUGH: 2.0}
 class TrimOptions:
     format: Format = Format.HEVC
     search: Search = Search.STANDARD
-    margin: float = 0.0  # seconds kept on each side of a stretch, beyond PAD
+    margin: float = 0.5  # seconds kept on each side of a stretch, beyond PAD
     folder: Path | None = None  # where the trimmed video goes; None is beside the original
 
 
@@ -86,17 +87,18 @@ def trimmed_name(src: Path, person: str, folder: Path | None = None) -> Path:
 def stretches(hits: list[float], step: float, end: float, margin: float = 0.0) -> list[tuple[float, float]]:
     """Join sample times that matched, no more than two samples apart, into (start, end) stretches: each runs from
     its first hit to one sample past its last, widened by PAD and margin, kept within 0 and end; stretches the
-    widening makes touch are joined."""
+    widening makes touch are joined, and with a margin those left within JOIN_GAP."""
     runs: list[list[float]] = []
     for t in sorted(hits):
         if runs and t - runs[-1][1] <= 2 * step + 1e-6:
             runs[-1][1] = t
         else:
             runs.append([t, t])
+    gap = JOIN_GAP if margin else 0.0
     out: list[list[float]] = []
     for a, b in runs:
         a, b = max(0.0, a - PAD - margin), min(end, b + step + PAD + margin)
-        if out and a <= out[-1][1]:
+        if out and a <= out[-1][1] + gap:
             out[-1][1] = b
         else:
             out.append([a, b])
@@ -273,6 +275,24 @@ def _composition(src: Path, keep: list[tuple[float, float]]):
     return asset, comp
 
 
+def _audio_mix(comp):
+    """An unchanged mix, which makes the export encode the audio: copied as it is, each cut carries up to a second of
+    earlier sound that only an edit list hides, and a player that ignores edit lists drifts out of sync."""
+    params = []
+    for track in comp.tracksWithMediaType_(AVF.AVMediaTypeAudio):
+        p = AVF.AVMutableAudioMixInputParameters.audioMixInputParametersWithTrack_(track)
+        p.setVolume_atTime_(1.0, CM.kCMTimeZero)
+        params.append(p)
+    mix = AVF.AVMutableAudioMix.audioMix()
+    mix.setInputParameters_(params)
+    return mix
+
+
+def has_audio(path: Path) -> bool:
+    asset = AVF.AVURLAsset.URLAssetWithURL_options_(NSURL.fileURLWithPath_(str(path)), None)
+    return bool(asset.tracksWithMediaType_(AVF.AVMediaTypeAudio))
+
+
 def _metadata(asset) -> list:
     """The source's metadata (capture date, location, title), with the movie header's creation date added when no
     item carries one: an export stamps its own."""
@@ -342,6 +362,7 @@ def export(
                 session.setOutputFileType_(AVF.AVFileTypeMPEG4)
                 session.setShouldOptimizeForNetworkUse_(True)
                 session.setMetadata_(_metadata(asset))
+                session.setAudioMix_(_audio_mix(comp))
                 tmp.unlink(missing_ok=True)
                 try:
                     _await(session, progress, cancelled, tmp)

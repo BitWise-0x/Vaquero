@@ -19,7 +19,7 @@ Everything runs on your Mac. No photo, face or log leaves it. The network is use
 
 1. **Coarse pass**: one frame a second through the whole video (every 2 seconds or every half second, per Settings), each scored like a scan's frames. A frame counts when any face in it is at or above the threshold.
 2. **Fine pass**: six frames a second, one coarse step either side of each coarse hit. A video up to a minute long gets the fine pass throughout.
-3. **Stretches**: fine hits no more than two samples apart join into one stretch, kept with a fraction of a second either side, plus the margin from Settings.
+3. **Stretches**: fine hits no more than two samples apart join into one stretch, kept with a fraction of a second either side, plus the margin from Settings (half a second by default). With a margin, stretches left less than a second apart are joined.
 4. **Export**: AVFoundation joins the stretches back to back, video and audio only, and encodes them as HEVC or H.264 at its highest-quality preset, with the original's capture date, location, title and file date. The file is written under a hidden name and takes its real name only when complete. An export whose progress and file both stay still for a minute is started once more.
 
 ## Performance

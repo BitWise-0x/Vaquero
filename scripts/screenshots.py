@@ -269,7 +269,7 @@ def trim_run(w: ui.Window) -> None:
     w.progress_line = None
     w.resize(w.width(), 1050)
     ui.section("Trim")
-    ui.log.info("1 video to %s, threshold %.2f, HEVC, standard search, margin none", REFS.name, w.threshold.value())
+    ui.log.info("1 video to %s, threshold %.2f, HEVC, standard search, margin 0.5 s", REFS.name, w.threshold.value())
     ui.log.info("trimming %s, 1 of 1", video.name, extra={"link": video, "link_text": video.name})
     QApplication.processEvents()
     w.round_up_summary = f"copied {len(SAMPLE)}, 0 failed. Undo list in {w.journal.name}"
@@ -281,7 +281,7 @@ def trim_run(w: ui.Window) -> None:
         w.log_view.verticalScrollBar().setValue(w.log_view.verticalScrollBar().maximum())
         rec.snap(120)
     keep = [(4.2, 11.8), (19.0, 26.4), (41.5, 52.3)]
-    ui.log.info("trimmed to %s, %s · %s", ui.clock(sum(b - a for a, b in keep)), ui.plural(len(keep), "stretch"), trimmed.name,
+    ui.log.info("trimmed to %s, %s, with audio, in 21 s · %s", ui.clock(sum(b - a for a, b in keep)), ui.plural(len(keep), "stretch"), trimmed.name,
                 extra={"link": trimmed, "link_text": trimmed.name})
     w._on_trim_finished(ui.TrimCounts(1, 0, 0, 1), False)
     w.log_view.verticalScrollBar().setValue(w.log_view.verticalScrollBar().maximum())

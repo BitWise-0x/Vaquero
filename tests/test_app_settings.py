@@ -74,11 +74,11 @@ def test_header_icon_sweeps_until_stopped() -> None:
     assert not moving.timer.isActive()
 
 
-def test_trim_options_default_to_hevc_standard_no_margin(tmp_path: Path) -> None:
+def test_trim_options_default_to_hevc_standard_half_a_second(tmp_path: Path) -> None:
     from vaquero.settings import trim_options
     from vaquero.trim import Format, Search, TrimOptions
 
-    assert trim_options(_ini(tmp_path / "s.ini")) == TrimOptions(Format.HEVC, Search.STANDARD, 0.0, None)
+    assert trim_options(_ini(tmp_path / "s.ini")) == TrimOptions(Format.HEVC, Search.STANDARD, 0.5, None)
 
 
 def test_trim_options_read_what_settings_stored(tmp_path: Path) -> None:
@@ -88,12 +88,12 @@ def test_trim_options_read_what_settings_stored(tmp_path: Path) -> None:
     s = _ini(tmp_path / "s.ini")
     s.setValue(TRIM_FORMAT_KEY, "h264")
     s.setValue(TRIM_SEARCH_KEY, "thorough")
-    s.setValue(TRIM_MARGIN_KEY, 0.5)
+    s.setValue(TRIM_MARGIN_KEY, 0.0)
     s.sync()
 
     got = trim_options(_ini(tmp_path / "s.ini"))
 
-    assert (got.format, got.search, got.margin, got.folder) == (Format.H264, Search.THOROUGH, 0.5, None)
+    assert (got.format, got.search, got.margin, got.folder) == (Format.H264, Search.THOROUGH, 0.0, None)
 
 
 def test_trim_options_ignore_values_they_do_not_know(tmp_path: Path) -> None:

@@ -59,18 +59,18 @@ TRIM_SEARCHES = (
     ("Fast: a frame every 2 seconds", Search.FAST.value),
     ("Thorough: a frame every half second", Search.THOROUGH.value),
 )
-TRIM_MARGINS = (("None, cut tight", 0.0), ("Half a second", 0.5), ("One second", 1.0))
+TRIM_MARGINS = (("Half a second", 0.5), ("One second", 1.0), ("None, cut tight", 0.0))
 
 
 def trim_options(settings: QSettings) -> TrimOptions:
     """The Trim settings; an unknown stored value reads as the default."""
     fmt = settings.value(TRIM_FORMAT_KEY, Format.HEVC.value, type=str)
     search = settings.value(TRIM_SEARCH_KEY, Search.STANDARD.value, type=str)
-    margin = settings.value(TRIM_MARGIN_KEY, 0.0, type=float)
+    margin = settings.value(TRIM_MARGIN_KEY, TrimOptions.margin, type=float)
     return TrimOptions(
         format=Format(fmt) if fmt in Format._value2member_map_ else Format.HEVC,
         search=Search(search) if search in Search._value2member_map_ else Search.STANDARD,
-        margin=margin if margin in {m for _, m in TRIM_MARGINS} else 0.0,
+        margin=margin if margin in {m for _, m in TRIM_MARGINS} else TrimOptions.margin,
     )
 STATE_COLORS = {access.FolderState.OK: theme.MATCH, access.FolderState.NOT_SET: theme.DIM}
 

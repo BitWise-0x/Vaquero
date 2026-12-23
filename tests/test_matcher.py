@@ -79,6 +79,27 @@ def matcher() -> FaceMatcher:
     return m
 
 
+def test_a_face_found_only_with_a_border_is_placed_as_in_the_picture() -> None:
+    class NeedsBorder:
+        def detect(self, img: np.ndarray) -> list[Face]:
+            ys, xs = np.nonzero(img[..., 0])
+            if img.shape[0] == 100:
+                return []
+            box = np.array([xs.min(), ys.min(), xs.max(), ys.max()], np.float64)
+            return [Face(bbox=box, kps=np.tile(box[:2], (5, 1)), score=0.9)]
+
+    m = matcher()
+    m.detector = NeedsBorder()  # type: ignore[assignment]
+    m.recognizer = type("R", (), {"embed_many": lambda _s, _img, faces: np.ones((len(faces), DIM))})()
+    img = np.zeros((100, 200, 3), np.uint8)
+    img[10:60, 20:90] = 255
+
+    [(face, _)] = m.embeddings(img)
+
+    assert face.bbox.tolist() == [20, 10, 89, 59]
+    assert face.kps[0].tolist() == [20, 10]
+
+
 def test_references_skip_faceless_photos_and_other_files(photos, tmp_path: Path) -> None:
     refs = tmp_path / "refs"
     for i in range(3):

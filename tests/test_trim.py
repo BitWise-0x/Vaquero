@@ -89,9 +89,14 @@ class Recounted:
         return getattr(self.cap, name)
 
 
+def face(score: float, x: float = 0.0, who: int = 0) -> trim.Look:
+    """A face 100 px wide at x; faces of the same who look alike whatever they score."""
+    return trim.Look(score, np.array([x, 0.0, x + 100, 100]), np.eye(4)[who])
+
+
 @pytest.fixture
 def bright_is_the_person(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(trim, "_matches", lambda _m, frame, _t: frame.mean() > 100)
+    monkeypatch.setattr(trim, "_looks", lambda _m, frame: [face(1.0)] if frame.mean() > 100 else [])
 
 
 def search(video: Path, **kw) -> trim.Found:
@@ -132,6 +137,89 @@ def test_a_margin_joins_stretches_left_within_a_second_and_no_margin_never_does(
     assert [round(a, 2) for a, _ in stretches(hits, step, 30.0, margin=0.5)] == [9.42, 14.42]
 
 
+def test_a_stretch_never_crosses_a_cut_and_fills_its_shot_up_to_one() -> None:
+    step = 1 / 6
+    hits = [9.6, 9.8, 10.9, 11.0]  # someone else's shot runs from 10.0 to 10.8
+
+    got = stretches(hits, step, 30.0, margin=0.5, cuts=[9.5, 10.0, 10.8, 11.1])
+
+    assert got == [pytest.approx((9.5, 10.0), abs=0.01), pytest.approx((10.8, 11.1), abs=0.01)]
+    assert got[0][1] < 10.0 and got[1][0] > 10.8  # no frame from across the cut
+
+
+def test_shots_that_both_show_the_person_are_one_stretch() -> None:
+    hits = [k / 6 for k in range(60, 72)]
+
+    assert len(stretches(hits, 1 / 6, 30.0, margin=0.5, cuts=[11.0])) == 1
+    assert len(stretches(hits, 1 / 6, 30.0, cuts=[11.0])) == 1
+
+
+def test_a_margin_applies_where_the_shot_goes_on() -> None:
+    assert stretches([10.0], 1 / 6, 30.0, margin=0.5, cuts=[5.0, 20.0]) == [
+        (pytest.approx(10.0 - trim.PAD - 0.5), pytest.approx(10.0 + 1 / 6 + trim.PAD + 0.5))
+    ]
+
+
+def test_a_cut_is_a_lone_jump_and_movement_is_not() -> None:
+    still, jump, moving = 1.0, 40.0, 30.0
+    changes = [still] * 5 + [jump] + [still] * 5 + [moving] * 6 + [still] * 3
+
+    assert trim.find_cuts([(k / 24, c) for k, c in enumerate(changes)]) == [5 / 24]
+    assert trim.find_cuts([]) == []
+
+
+@pytest.mark.parametrize(("change", "around", "is_cut"), [(7.0, 0.3, True), (7.0, 2.0, False), (4.0, 0.0, False)])
+def test_a_small_change_is_a_cut_only_in_a_still_picture(change: float, around: float, is_cut: bool) -> None:
+    changes = [around] * 5 + [change] + [around] * 5
+
+    assert trim.find_cuts([(k / 24, c) for k, c in enumerate(changes)]) == ([5 / 24] if is_cut else [])
+
+
+def test_a_cut_on_the_first_frame_of_a_part_is_found(tmp_path: Path) -> None:
+    path = tmp_path / "parts.mp4"
+    starts = [a for a, _ in trim._parts(60.0, 1.0)]
+    assert len(starts) > 2
+    out = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 12, (64, 64))
+    for k in range(60 * 12):  # dark and bright take turns, part by part
+        out.write(np.full((64, 64, 3), 220 if sum(k / 12 >= a for a in starts) % 2 else 20, np.uint8))
+    out.release()
+
+    cuts = trim._sweep(path, 60.0, 1.0, lambda *_: False, lambda: False, lambda _: None)[3]
+
+    assert cuts == pytest.approx(starts[1:], abs=1e-3)
+
+
+@pytest.mark.parametrize("first", [959, 960, 961])
+def test_a_cut_beside_a_boundary_between_parts_is_found(tmp_path: Path, first: int) -> None:
+    fps = 30000 / 1001  # frame 959 is 1.4 ms before the part that starts at 32 s
+    path = tmp_path / "ntsc.mp4"
+    out = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (64, 64))
+    for k in range(2900):
+        out.write(np.full((64, 64, 3), 220 if k >= first else 20, np.uint8))
+    out.release()
+    assert 32.0 in [a for a, _ in trim._parts(2900 / fps, 1.0)]
+
+    cuts = trim._sweep(path, 2900 / fps, 1.0, lambda *_: False, lambda: False, lambda _: None)[3]
+
+    assert cuts == [pytest.approx(first / fps, abs=1e-3)]
+
+
+@pytest.mark.parametrize("margin", [0.0, 0.5])
+def test_short_shots_of_someone_else_between_shots_of_the_person_are_dropped(
+    tmp_path: Path, bright_is_the_person: None, margin: float
+) -> None:
+    path = tmp_path / "talk.mp4"
+    out = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 24, (64, 64))
+    for k in range(100 * 24):  # from 40 s, two seconds of the person, then 0.75 s of someone else, five times
+        t = k / 24 - 40
+        out.write(np.full((64, 64, 3), 220 if 0 <= t < 13.75 and t % 2.75 < 2 else 20, np.uint8))
+    out.release()
+
+    got = search(path, margin=margin).stretches
+
+    assert got == [pytest.approx((40 + 2.75 * k, 42 + 2.75 * k), abs=0.01) for k in range(5)]
+
+
 def test_windows_reach_one_coarse_step_and_merge() -> None:
     assert windows([10.0, 11.0, 30.0], 100.0, 1.0) == [(9.0, 12.0), (29.0, 31.0)]
     assert windows([10.0], 100.0, 2.0) == [(8.0, 12.0)]
@@ -160,7 +248,7 @@ def test_a_short_video_is_searched_frame_by_frame(tmp_path: Path, bright_is_the_
     assert found.length == pytest.approx(4, abs=0.1)
     assert len(found.stretches) == 1
     start, end = found.stretches[0]
-    assert 0.8 <= start <= 1.0 and 2.5 <= end <= 2.8
+    assert (start, end) == (pytest.approx(1.0, abs=0.01), pytest.approx(2.5, abs=0.01))  # the light changes are cuts
 
 
 @pytest.mark.parametrize("coarse_fps", [0.5, 1.0, 2.0])
@@ -172,7 +260,7 @@ def test_a_long_video_is_searched_coarse_then_fine(tmp_path: Path, bright_is_the
 
     assert len(found.stretches) == 1
     start, end = found.stretches[0]
-    assert 40.1 <= start <= 40.3 and 43.0 <= end <= 43.3
+    assert (start, end) == (pytest.approx(40.33, abs=0.01), pytest.approx(43.0, abs=0.01))
     assert seen == sorted(seen) and seen[-1] <= trim.SCORE_SHARE
 
 
@@ -181,13 +269,13 @@ def test_with_a_margin_only_the_edges_are_searched_closely_and_the_stretches_sta
 ) -> None:
     video = make_video(tmp_path / "long.mp4", 100, 12, (20.4, 71.7))
     looked: list[int] = []
-    real = trim._matches
-    monkeypatch.setattr(trim, "_matches", lambda *args: (looked.append(1), real(*args))[1])
+    real = trim._looks
+    monkeypatch.setattr(trim, "_looks", lambda *args: (looked.append(1), real(*args))[1])
 
     got = search(video, margin=0.5).stretches
     few = len(looked)
     looked.clear()
-    monkeypatch.setattr(trim, "edges", lambda hits, end, reach, joined: (trim.windows(hits, end, reach), []))
+    monkeypatch.setattr(trim, "edges", lambda hits, end, reach, joined, cuts: (trim.windows(hits, end, reach), []))
     full = search(video, margin=0.5).stretches
 
     assert got == [pytest.approx(x, abs=1 / trim.FINE_FPS) for x in full]
@@ -200,6 +288,14 @@ def test_edges_are_the_step_before_and_after_each_run() -> None:
     assert [(round(a, 1), round(b, 1)) for a, b in ranges] == [(9.0, 10.0), (12.0, 13.0), (13.0, 13.6), (13.6, 14.6), (29.0, 30.0), (30.0, 30.5)]
     assert max(b - a for a, b in zip(filled, filled[1:]) if a < 12.0) <= 1 / trim.FINE_FPS + 1e-6
     assert not [t for t in filled if 12.0 < t < 13.6]
+
+
+def test_a_cut_between_two_hits_is_searched_and_a_range_ends_soon_after_one() -> None:
+    ranges, _ = trim.edges([10.0, 11.0], 60.0, 3.0, 1.5, [10.4, 10.7])
+    assert (pytest.approx(10.002), pytest.approx(10.998)) in ranges
+
+    ranges, _ = trim.edges([10.0], 60.0, 3.0, 1.5, [9.8, 10.2])
+    assert ranges == [pytest.approx((8.5, 9.998)), pytest.approx((10.002, 11.5))]
 
 
 def test_parts_cover_the_video_on_the_sampling_grid() -> None:
@@ -221,7 +317,7 @@ def test_a_container_claiming_far_too_much_is_searched_from_the_start(
     found = search(video)
 
     assert found.length == pytest.approx(40, abs=0.3)
-    assert len(found.stretches) == 1 and 29.8 <= found.stretches[0][0] <= 30.0
+    assert len(found.stretches) == 1 and found.stretches[0][0] == pytest.approx(30.0, abs=0.01)
 
 
 def test_a_matcher_failure_in_one_part_ends_the_search_with_that_failure(
@@ -233,9 +329,9 @@ def test_a_matcher_failure_in_one_part_ends_the_search_with_that_failure(
         calls.append(1)
         if len(calls) == 5:
             raise RuntimeError("model failed")
-        return False
+        return []
 
-    monkeypatch.setattr(trim, "_matches", fail)
+    monkeypatch.setattr(trim, "_looks", fail)
     with pytest.raises(RuntimeError, match="model failed"):
         search(make_video(tmp_path / "long.mp4", 100, 6, (0.0, 1.0)))
     assert not [t for t in threading.enumerate() if t.name.startswith("trim")]
@@ -256,7 +352,7 @@ def test_a_video_longer_than_its_container_says_is_searched_to_the_end(
     found = search(video)
 
     assert found.length == pytest.approx(130, abs=0.5)
-    assert len(found.stretches) == 1 and 99.8 <= found.stretches[0][0] <= 100.0 and 103.0 <= found.stretches[0][1] <= 103.3
+    assert len(found.stretches) == 1 and found.stretches[0] == pytest.approx((100.0, 103.0), abs=0.01)
 
 
 def test_a_video_that_ends_before_its_container_says_is_reported(
@@ -300,7 +396,7 @@ def test_a_part_whose_seek_lands_late_is_not_missed(
     assert trim._seek(Late(str(video)), 60.0) is trim.Landing.LATE
     assert len(found.stretches) == 1
     start, end = found.stretches[0]
-    assert 60.2 <= start <= 61.0 and 75.0 <= end <= 75.9
+    assert 60.2 <= start <= 61.01 and 74.99 <= end <= 75.9
     assert shown == sorted(shown)
 
 
@@ -339,7 +435,75 @@ def test_a_late_seek_in_variable_frame_rate_video_is_retried(tmp_path: Path, bri
 
     assert len(found.stretches) == 1
     start, end = found.stretches[0]
-    assert 50.2 <= start <= 50.5 and 53.5 <= end <= 53.8
+    assert (start, end) == (pytest.approx(50.5, abs=0.01), pytest.approx(53.5, abs=0.01))
+
+
+# sideways faces
+
+
+def times(looks: list[list[trim.Look]]) -> dict[float, list[trim.Look]]:
+    return {k / 6: faces for k, faces in enumerate(looks)}
+
+
+def test_a_face_is_followed_as_it_turns_away_and_before_it_turns_to_the_camera() -> None:
+    seen = times([[face(0.1, 20)], [face(0.0, 10)], [face(0.6)], [face(0.0, 10)], [face(-0.1, 20)]])
+
+    assert trim.turned(seen, 0.35, []) == pytest.approx([0, 1 / 6, 3 / 6, 4 / 6])
+
+
+def test_following_stops_at_a_cut_to_someone_else_in_the_same_place() -> None:
+    seen = times([[face(0.6)], [face(0.0)], [face(0.0, who=1)], [face(0.0)]])
+
+    assert trim.turned(seen, 0.35, []) == pytest.approx([1 / 6])
+
+
+def test_following_picks_the_face_in_the_same_place_and_stops_when_it_is_gone() -> None:
+    seen = times([[face(0.6)], [face(0.2, 300, who=1), face(0.0, 10)], [], [face(0.0, 10)]])
+    assert trim.turned(seen, 0.35, []) == pytest.approx([1 / 6])
+
+    assert trim.turned(times([[face(0.6)], [face(0.0, 300)]]), 0.35, []) == []  # alike, but elsewhere
+
+
+def test_following_does_not_jump_a_part_that_was_not_sampled() -> None:
+    assert trim.turned({0.0: [face(0.6)], 1.0: [face(0.0)]}, 0.35, []) == []
+
+
+def test_a_weak_score_counts_only_near_a_match() -> None:
+    weak = [face(0.3, 300, who=1)]
+
+    assert trim.turned({0.0: [face(0.6)], 2.0: weak, 9.0: weak}, 0.35, []) == [2.0]
+    assert trim.turned({2.0: weak}, 0.35, []) == []
+    assert trim.turned({0.0: [face(0.6)], 2.0: weak}, 0.35, [1.0]) == []  # nor in the shot after
+
+
+@pytest.mark.parametrize("threshold, score, kept", [(0.35, 0.24, False), (0.3, 0.24, False), (0.5, 0.41, True), (0.2, 0.19, False)])
+def test_a_weak_score_never_reaches_down_to_strangers(threshold: float, score: float, kept: bool) -> None:
+    got = trim.turned({0.0: [face(0.9)], 2.0: [face(score, 300, who=1)]}, threshold, [])
+
+    assert got == ([2.0] if kept else [])
+
+
+@pytest.mark.parametrize("margin", [0.0, 0.5])
+def test_a_scene_keeps_the_person_turned_sideways_but_a_weak_face_elsewhere_is_left_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, margin: float
+) -> None:
+    path = tmp_path / "long.mp4"
+    out = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 12, (64, 64))
+    for k in range(100 * 12):  # matches from 20 to 30 s, turns sideways to 32 s, and a weak face at 60 s
+        t = k / 12
+        light = 220 if 20 <= t < 29.5 else 220 - 100 * (t - 29.5) if 29.5 <= t < 30.5 else 120
+        out.write(np.full((64, 64, 3), light if 20 <= t < 32 or 60 <= t < 62 else 20, np.uint8))
+    out.release()
+
+    def looks(_matcher, frame) -> list[trim.Look]:
+        light = frame.mean()
+        return [face(1.0)] if light > 170 else [face(0.1)] if light > 70 else []
+
+    monkeypatch.setattr(trim, "_looks", looks)
+
+    (only,) = search(path, margin=margin).stretches
+
+    assert only == pytest.approx((20.0, 32.0), abs=0.01)
 
 
 # exporting
@@ -433,7 +597,9 @@ def test_picture_and_sound_stay_together_over_many_cuts(tmp_path: Path, fmt: tri
     asset = AVF.AVURLAsset.URLAssetWithURL_options_(NSURL.fileURLWithPath_(str(dst)), None)
     (video,), (audio,) = (asset.tracksWithMediaType_(m) for m in (AVF.AVMediaTypeVideo, AVF.AVMediaTypeAudio))
     seen, heard = (trim.CMTimeGetSeconds(t.timeRange().duration) for t in (video, audio))
-    assert seen == pytest.approx(heard, abs=0.03) and 0 <= seen - sum(b - a for a, b in keep) <= len(keep) / 30
+    assert seen == pytest.approx(heard, abs=0.03)
+    # a stretch's length is rounded, by less than a millisecond
+    assert -len(keep) / 1000 <= seen - sum(b - a for a, b in keep) <= len(keep) / 30
     assert len(video.formatDescriptions()) == 1
 
 
@@ -614,7 +780,7 @@ def test_a_person_in_the_first_coarse_step_of_a_long_video_is_found(tmp_path: Pa
     # the fine window then starts at 0, after the coarse pass left the decoder at the end
     found = search(make_video(tmp_path / "long.mp4", 120, 6, (0.0, 3.0)))
 
-    assert len(found.stretches) == 1 and found.stretches[0][0] == 0.0 and 3.0 <= found.stretches[0][1] <= 3.3
+    assert len(found.stretches) == 1 and found.stretches[0] == pytest.approx((0.0, 3.0), abs=0.01)
 
 
 class GrowingSession:

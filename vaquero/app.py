@@ -246,7 +246,9 @@ alongside others kept. The new video is saved beside the placed one in the desti
 <code>name.&lt;reference folder&gt;.mp4</code>, at the highest quality Apple's encoder offers; the placed video is left
 as it is, and the new video keeps its capture date. Trim uses the scan's reference photos and the current match
 threshold. By default it looks at one frame a second through the whole video, then six a second where they come and go,
-so a long video takes a few minutes. Cancel stops the pass, and the video being trimmed gets nothing written.
+so a long video takes a few minutes. A face turned sideways next to
+a match is kept too, and a stretch ends where the camera cuts away. Cancel stops the pass, and the video being
+trimmed gets nothing written.
 <b>Vaquero &gt; Settings</b> sets the format (HEVC or H.264), how often the whole video is checked and the margin kept
 around each stretch (half a second by default). Undo leaves trimmed videos in place. <a href="{trim_url}">More on the website</a>, with screenshots.</p>
 

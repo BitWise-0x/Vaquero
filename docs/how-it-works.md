@@ -17,16 +17,17 @@ Everything runs on your Mac. No photo, face or log leaves it. The network is use
 
 ## Trim
 
-1. **Coarse pass**: one frame a second through the whole video (every 2 seconds or every half second, per Settings), each scored like a scan's frames. A frame counts when any face in it is at or above the threshold.
-2. **Fine pass**: six frames a second, one coarse step before the person appears and after they leave. With no margin, around every coarse hit. A video up to a minute long gets the fine pass throughout.
-3. **Stretches**: fine hits no more than two samples apart join into one stretch, kept with a fraction of a second either side, plus the margin from Settings (half a second by default). With a margin, stretches left less than a second apart are joined.
-4. **Export**: AVFoundation encodes each stretch as HEVC or H.264 at its highest-quality preset, up to three at a time, then the sound, and joins them back to back without encoding again: video and audio only, with the original's capture date, location, title and file date. The parts are written in a hidden folder, and the video takes its real name only when complete. A part whose progress and file both stay still for a minute is started again, up to three times.
+1. **Coarse pass**: one frame a second through the whole video (every 2 seconds or every half second, per Settings), each scored like a scan's frames. A frame counts when any face in it is at or above the threshold. Every frame is compared with the one before it, and a lone jump marks a camera cut.
+2. **Fine pass**: six frames a second, in the three seconds before the person appears and after they leave, or up to the camera cut. With no margin, around every coarse hit. A video up to a minute long gets the fine pass throughout.
+3. **Sideways faces**: within three seconds of a match and in the same shot, a face up to 0.1 under the threshold also counts, but none below 0.25. A face that matched is followed from sample to sample as it turns, while it stays in about the same place and looks like the sample before, within the fine pass.
+4. **Stretches**: hits no more than two samples apart join into one stretch, kept with a fraction of a second either side, plus the margin from Settings (half a second by default). A stretch never crosses a camera cut into a shot without the person. With a margin, stretches left less than a second apart in one shot are joined.
+5. **Export**: AVFoundation encodes each stretch as HEVC or H.264 at its highest-quality preset, up to three at a time, then the sound, and joins them back to back without encoding again: video and audio only, with the original's capture date, location, title and file date. The parts are written in a hidden folder, and the video takes its real name only when complete. A part whose progress and file both stay still for a minute is started again, up to three times.
 
 ## Performance
 
 Both models run on the Neural Engine and GPU through Core ML. Files are read and decoded on four threads and the models run on two, ahead of the file being reported: reading, decoding and recognition overlap. The recognizer is compiled for Core ML once and kept for later scans, which load it in under half a second.
 
-On an M1 Max, a scan of 12-megapixel JPEGs runs at about 40 photos a second. HEIC photos take longer to decode. Trimming an 88-minute 720p film with the person in half of it takes about five and a half minutes, and higher resolutions take longer; the fine pass and the export grow with how much the person appears.
+On an M1 Max, a scan of 12-megapixel JPEGs runs at about 40 photos a second. HEIC photos take longer to decode. Trimming an 88-minute 720p film with the person in half of it takes under eight minutes, and higher resolutions take longer; the fine pass and the export grow with how much the person appears.
 
 Folder listing reads each folder once, with no per-file lookups.
 

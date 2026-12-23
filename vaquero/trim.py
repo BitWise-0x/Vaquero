@@ -5,6 +5,7 @@ leaves, and the kept stretches are exported with Apple's encoder at its highest 
 
 from __future__ import annotations
 
+import bisect
 import logging
 import math
 import os
@@ -19,6 +20,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 import cv2
+import numpy as np
 import objc
 
 # by name: the framework modules look a name up on its first use, and two threads doing so at once can fail
@@ -59,7 +61,17 @@ TRIM_EXTS = {".mov", ".mp4", ".m4v"}
 FINE_FPS = 6.0
 SHORT_VIDEO = 60.0  # videos up to this long get the fine pass throughout
 PAD = 0.08  # seconds kept on each side of a stretch, under one frame of slack at 6 fps
-JOIN_GAP = 1.0  # with a margin, stretches this close after it are joined: a cut under a second reads as a glitch
+JOIN_GAP = 1.0  # with a margin, stretches this close after it in one shot are joined: so short a skip reads as a glitch
+NEAR = 3.0  # seconds either side of a match, in its shot, searched closely for a face turned sideways
+CUT = 12.0  # a frame differs from the one before by this much (mean of 0 to 255) where the camera cuts
+CUT_SLACK = 2e-3  # seconds
+CUT_ALONE = 2.0  # and by this many times more than the frames around it do: movement changes many in a row
+FAINT_CUT = 5.0  # dark or flat pictures differ less, so a smaller change counts
+FAINT_ALONE = 8.0  # where the frames around it hardly change at all
+WEAK = 0.1  # a face near a match may score this much under the threshold
+WEAK_FLOOR = 0.25  # but no less than this: strangers reach it
+SAME_PLACE = 0.3  # a followed face overlaps its box in the sample before by this much (intersection over union)
+SAME_FACE = 0.5  # and is this similar to it
 SCORE_SHARE = 0.5  # share of the progress bar the face passes take; the export takes the rest
 JOIN_SHARE = 0.1  # share of the export its last steps, the sound and the join, take
 SEEK_SLACK = 0.05  # a seek landing later than this past its target is retried from earlier
@@ -116,25 +128,49 @@ def trimmed_name(src: Path, person: str, folder: Path | None = None) -> Path:
     return _free_name(dst) if dst.exists() else dst
 
 
-def stretches(hits: list[float], step: float, end: float, margin: float = 0.0) -> list[tuple[float, float]]:
+def stretches(
+    hits: list[float], step: float, end: float, margin: float = 0.0, cuts: list[float] | None = None
+) -> list[tuple[float, float]]:
     """Join sample times that matched, no more than two samples apart, into (start, end) stretches: each runs from
-    its first hit to one sample past its last, widened by PAD and margin, kept within 0 and end; stretches the
-    widening makes touch are joined, and with a margin those left within JOIN_GAP."""
-    runs: list[list[float]] = []
+    its first hit to one sample past its last, widened by PAD and margin, kept within its shot, 0 and end. Stretches
+    that then touch are joined, and with a margin those left within JOIN_GAP in one shot."""
+    bounds = [0.0, *(c for c in cuts or [] if 0.0 < c < end), end]
+    runs: list[list[float]] = []  # first hit, last hit, shot
     for t in sorted(hits):
-        if runs and t - runs[-1][1] <= 2 * step + 1e-6:
+        shot = min(bisect.bisect_right(bounds, t + 1e-3), len(bounds) - 1)
+        if runs and runs[-1][2] == shot and t - runs[-1][1] <= 2 * step + 1e-6:
             runs[-1][1] = t
         else:
-            runs.append([t, t])
+            runs.append([t, t, shot])
     gap = JOIN_GAP if margin else 0.0
     out: list[list[float]] = []
-    for a, b in runs:
-        a, b = max(0.0, a - PAD - margin), min(end, b + step + PAD + margin)
-        if out and a <= out[-1][1] + gap:
-            out[-1][1] = b
+    for first, last, shot in runs:
+        opens, closes = bounds[int(shot) - 1], bounds[int(shot)]
+        a, b = max(opens, first - PAD - margin), min(closes, last + step + PAD + margin)
+        if opens > 0.0 and first - opens <= step + PAD:  # there since the cut, a sample or less before
+            a = opens
+        if out and (a <= out[-1][1] or (out[-1][2] == shot and a <= out[-1][1] + gap)):
+            out[-1][1:] = [max(out[-1][1], b), shot]
         else:
-            out.append([a, b])
-    return [(a, b) for a, b in out]
+            out.append([a, b, shot])
+    shots = set(bounds[1:-1])
+    # just inside a cut, or rounding could let in a frame of the shot across it
+    return [(a + CUT_SLACK * (a in shots), b - CUT_SLACK * (b in shots)) for a, b, _ in out]
+
+
+def find_cuts(changes: list[tuple[float, float]]) -> list[float]:
+    """The times a new shot starts, from each frame's time and how much it differs from the frame before."""
+    cuts = []
+    for i, (t, change) in enumerate(changes):
+        around = max((c for _, c in changes[max(0, i - 3) : i] + changes[i + 1 : i + 4]), default=0.0)
+        if (change > CUT and change > CUT_ALONE * around) or (change > FAINT_CUT and change > FAINT_ALONE * around):
+            cuts.append(t)
+    return cuts
+
+
+def _thumbnail(frame) -> np.ndarray:
+    skip = max(1, min(frame.shape[:2]) // 144)
+    return cv2.resize(frame[::skip, ::skip], (64, 36), interpolation=cv2.INTER_AREA).astype(np.int16)
 
 
 def windows(hits: list[float], end: float, reach: float) -> list[tuple[float, float]]:
@@ -149,10 +185,59 @@ def windows(hits: list[float], end: float, reach: float) -> list[tuple[float, fl
     return [(a, b) for a, b in out]
 
 
-def _matches(matcher: FaceMatcher, frame, threshold: float) -> bool:
+class Look(NamedTuple):
+    """A face in one sampled frame."""
+
+    score: float  # similarity to the reference photos
+    bbox: np.ndarray  # x1, y1, x2, y2
+    embedding: np.ndarray
+
+
+def _looks(matcher: FaceMatcher, frame) -> list[Look]:
     if matcher.centroid is None:
         raise RuntimeError("load_references must run before trimming")
-    return any(float(e @ matcher.centroid) >= threshold for _, e in matcher.embeddings(frame))
+    return [Look(float(e @ matcher.centroid), face.bbox, e) for face, e in matcher.embeddings(frame)]
+
+
+def _overlap(a: np.ndarray, b: np.ndarray) -> float:
+    """Intersection over union of two boxes."""
+    w, h = np.minimum(a[2:], b[2:]) - np.maximum(a[:2], b[:2])
+    if w <= 0 or h <= 0:
+        return 0.0
+    both = float(w * h)
+    return both / (float(np.prod(a[2:] - a[:2]) + np.prod(b[2:] - b[:2])) - both)
+
+
+def turned(seen: dict[float, list[Look]], threshold: float, cuts: list[float]) -> list[float]:
+    """The sampled times that show the person sideways, in a shot that also matches: near a match, a face scoring a
+    little under the threshold, or one that follows on, sample by sample, from the person's face in the same place."""
+    weak = min(threshold, max(threshold - WEAK, WEAK_FLOOR))
+    shots: dict[int, list[float]] = {}
+    for t in sorted(seen):
+        shots.setdefault(bisect.bisect_right(cuts, t + 1e-3), []).append(t)
+    out: list[float] = []
+    for times in shots.values():
+        matched = {t for t in times if any(f.score >= threshold for f in seen[t])}
+        if not matched:
+            continue
+        near = np.array(sorted(matched))
+        person: dict[float, Look] = {}
+        for t in times:
+            best = max(seen[t], key=lambda f: f.score, default=None)
+            if best is not None and best.score >= weak and np.abs(near - t).min() <= NEAR:
+                person[t] = best
+        for order in (times, times[::-1]):  # a face turns away after a match, or towards one
+            for before, t in zip(order, order[1:]):
+                if t in person or before not in person or abs(t - before) > 2.5 / FINE_FPS:
+                    continue
+                was = person[before]
+                on = max(seen[t], key=lambda f: _overlap(f.bbox, was.bbox), default=None)
+                if on is None or _overlap(on.bbox, was.bbox) < SAME_PLACE:
+                    continue
+                if float(on.embedding @ was.embedding) >= SAME_FACE:
+                    person[t] = on
+        out += person.keys() - matched
+    return sorted(out)
 
 
 class Landing(Enum):
@@ -181,36 +266,52 @@ class Sampled(NamedTuple):
     checked: int  # frames handed to check
     ended: bool  # the video ran out before the range did
     late: bool = False  # the seek to the range's start missed frames
+    changes: list[tuple[float, float]] = []  # each frame's time and difference from the one before, when asked for
 
 
 def _sample(
     cap: cv2.VideoCapture, start: float, end: float, fps: float, check: Callable[[float, Any], None],
-    cancelled: Cancelled,
+    cancelled: Cancelled, watch: bool = False,
 ) -> Sampled:
-    """Decode start..end in order and hand check every frame that falls on the fps grid. Sequential decoding: seeking
-    per sample would decode from the keyframe before each one, seconds of frames apart."""
+    """Decode start..end in order and hand check every frame that falls on the fps grid; with watch, note how much
+    every frame differs from the one before. Sequential decoding: seeking per sample would decode from the keyframe
+    before each one, seconds of frames apart."""
     # every range seeks, from 0 too: the one before it left the decoder elsewhere
     landing = _seek(cap, start)
     grabbed, late = landing is not Landing.END, landing is Landing.LATE
     step = 1 / fps
     due = last = start
     checked = 0
+    changes: list[tuple[float, float]] = []
+    before = None
     if not grabbed:
         return Sampled(last, checked, True)
     while not cancelled():
         if grabbed:  # the seek's frame comes first
             grabbed = False
         elif not cap.grab():
-            return Sampled(last, checked, True, late)
+            return Sampled(last, checked, True, late, changes)
         t = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
         if t > end:
-            return Sampled(last, checked, False, late)
+            if before is not None:  # the next range's first frame, which has none before it there
+                ok, frame = cap.retrieve()
+                if ok:
+                    changes.append((t, float(np.abs(_thumbnail(frame) - before).mean())))
+            return Sampled(last, checked, False, late, changes)
         if t + 1e-3 < start:  # a seek lands at or before its target
             continue
         last = t
-        if t + 1e-3 < due:
+        sample = t + 1e-3 >= due
+        if not sample and not watch:
             continue
         ok, frame = cap.retrieve()
+        if ok and watch:
+            now = _thumbnail(frame)
+            if before is not None:
+                changes.append((t, float(np.abs(now - before).mean())))
+            before = now
+        if not sample:
+            continue
         if ok:
             check(t, frame)
             checked += 1
@@ -234,7 +335,7 @@ def _finish(jobs: list[Future], stop: threading.Event, tick: Callable[[], None])
 
 def _sample_all(
     path: Path, length: float, ranges: list[tuple[float, float]], fps: float, check: Callable[[float, Any], None],
-    cancelled: Cancelled, progress: Progress,
+    cancelled: Cancelled, progress: Progress, watch: bool = False,
 ) -> list[Sampled]:
     """_sample over each range, LANES at a time, each lane with a decoder of its own; check is called from the lanes'
     threads. progress gets the share of the ranges covered, from the calling thread."""
@@ -257,7 +358,7 @@ def _sample_all(
                     at[i] = t
 
                 a, b = ranges[i]
-                results[i] = _sample(cap, a, b, fps, seen, lambda: stop.is_set() or cancelled())
+                results[i] = _sample(cap, a, b, fps, seen, lambda: stop.is_set() or cancelled(), watch)
                 at[i] = b
         finally:
             cap.release()
@@ -278,23 +379,25 @@ def _parts(length: float, fps: float) -> list[tuple[float, float]]:
     the last has no end, since a container's length is an estimate."""
     n = max(1, min(2 * LANES, int(length // MIN_PART)))
     cuts = [math.floor(length * k / n * fps) / fps for k in range(n)]
-    return [(a, b - 2e-3) for a, b in zip(cuts, cuts[1:])] + [(cuts[-1], math.inf)]
+    # _sample takes frames from 1 ms before a range's start: end there, for no frame to fall between two
+    return [(a, b - 1e-3) for a, b in zip(cuts, cuts[1:])] + [(cuts[-1], math.inf)]
 
 
 def _sweep(
-    path: Path, length: float, fps: float, matches: Callable[[Any], bool], cancelled: Cancelled, progress: Progress,
-) -> tuple[list[float], float, int]:
-    """Check the whole video at fps: the times that match, the time of its last frame, and how many frames were
-    checked."""
+    path: Path, length: float, fps: float, matches: Callable[[float, Any], bool], cancelled: Cancelled,
+    progress: Progress,
+) -> tuple[list[float], float, int, list[float]]:
+    """Check the whole video at fps: the times that match, the time of its last frame, how many frames were checked,
+    and the times the camera cuts."""
 
     def attempt(parts: list[tuple[float, float]]) -> tuple[list[float], list[Sampled]]:
         hits: list[float] = []
 
         def check(t: float, frame) -> None:
-            if matches(frame):
+            if matches(t, frame):
                 hits.append(t)
 
-        return hits, _sample_all(path, length, parts, fps, check, cancelled, progress)
+        return hits, _sample_all(path, length, parts, fps, check, cancelled, progress, watch=True)
 
     parts = _parts(length, fps)
     hits, got = attempt(parts)
@@ -302,7 +405,7 @@ def _sweep(
         # variable frame rate, damaged, or shorter than its container says: seeks in it miss frames or land past the
         # end, and only decoding from the start sees what is there
         hits, got = attempt([(0.0, math.inf)])
-    return hits, got[-1].last, sum(s.checked for s in got)
+    return hits, got[-1].last, sum(s.checked for s in got), find_cuts(sorted({c for s in got for c in s.changes}))
 
 
 @dataclass(frozen=True)
@@ -312,24 +415,36 @@ class Found:
     estimate: float  # seconds the container claims
 
 
-def edges(hits: list[float], end: float, reach: float, joined: float) -> tuple[list[tuple[float, float]], list[float]]:
-    """Where the person enters and leaves: the ranges reach before and after each run of hits no more than joined
-    apart, and the hits themselves with the runs filled in at the fine pass's rate."""
-    ranges: list[tuple[float, float]] = []
+def edges(
+    hits: list[float], end: float, reach: float, joined: float, cuts: list[float] | None = None
+) -> tuple[list[tuple[float, float]], list[float]]:
+    """Where the person enters and leaves: the ranges before and after each run of hits no more than joined apart in
+    one shot, and the hits themselves with the runs filled in at the fine pass's rate. A range goes on for reach, but
+    no more than joined past a cut."""
+    cuts = cuts or []
     filled: list[float] = []
     runs: list[list[float]] = []
     for t in sorted(hits):
-        if runs and t - runs[-1][1] <= joined:
+        same = runs and bisect.bisect(cuts, t + 1e-3) == bisect.bisect(cuts, runs[-1][1] + 1e-3)
+        if same and t - runs[-1][1] <= joined:
             runs[-1][1] = t
         else:
             runs.append([t, t])
-    for a, b in runs:
-        filled += [a + k / FINE_FPS for k in range(int((b - a) * FINE_FPS) + 1)] + [b]
-        before = max(0.0, a - reach, ranges[-1][1] if ranges else 0.0)
-        if before < a:
-            ranges.append((before, a - 2e-3))
-        if b < end:
-            ranges.append((b + 2e-3, min(end, b + reach)))
+    wanted: list[tuple[float, float]] = []
+    for k, (a, b) in enumerate(runs):
+        filled += [a + n / FINE_FPS for n in range(int((b - a) * FINE_FPS) + 1)] + [b]
+        shot = bisect.bisect(cuts, a + 1e-3), bisect.bisect(cuts, b + 1e-3)
+        opens = cuts[shot[0] - 1] if shot[0] else 0.0
+        closes = cuts[shot[1]] if shot[1] < len(cuts) else end
+        before = max(a - reach, min(opens, a - joined), runs[k - 1][1] + 2e-3 if k else 0.0)
+        after = min(b + reach, max(closes, b + joined), runs[k + 1][0] - 2e-3 if k + 1 < len(runs) else end)
+        wanted += [(before, a - 2e-3), (b + 2e-3, after)]
+    ranges: list[tuple[float, float]] = []
+    for a, b in wanted:
+        if ranges and a <= ranges[-1][1]:
+            a = ranges[-1][1] + 2e-3
+        if a < b:
+            ranges.append((a, b))
     return ranges, filled
 
 
@@ -337,7 +452,7 @@ def find_person(
     matcher: FaceMatcher, path: Path, threshold: float, progress: Progress, cancelled: Cancelled,
     coarse_fps: float = COARSE_FPS[Search.STANDARD], margin: float = 0.0,
 ) -> Found:
-    """The stretches of the video at path where a face matches."""
+    """The stretches of the video at path where a face matches, or is the person's turned sideways."""
     cap = cv2.VideoCapture(str(path))
     try:
         if not cap.isOpened():
@@ -359,10 +474,13 @@ def find_person(
         shown = max(shown, f)
         progress(shown)
 
-    def matches(frame) -> bool:
-        return _matches(matcher, frame, threshold)
+    seen: dict[float, list[Look]] = {}
 
-    hits, last, checked = _sweep(
+    def matches(t: float, frame) -> bool:
+        seen[t] = _looks(matcher, frame)
+        return any(f.score >= threshold for f in seen[t])
+
+    hits, last, checked, cuts = _sweep(
         path, estimate, FINE_FPS if short else coarse_fps, matches, cancelled, lambda f: report(base * f)
     )
     if not checked:
@@ -373,13 +491,13 @@ def find_person(
         step = 1 / coarse_fps
         coarse, hits = hits, []
         if margin and step - 2 * (margin + PAD) < JOIN_GAP:
-            # between two hits a step apart, the margin and JOIN_GAP close all but rare sub-second flicker
-            ranges, hits = edges(coarse, length, step, 1.5 * step)
+            # between two hits a step apart in one shot, the margin and JOIN_GAP close all but rare sub-second flicker
+            ranges, hits = edges(coarse, length, max(step, NEAR), 1.5 * step, cuts)
         else:
-            ranges = windows(coarse, length, step)
+            ranges = windows(coarse, length, max(step, NEAR))
 
         def check(t: float, frame) -> None:
-            if matches(frame):
+            if matches(t, frame):
                 hits.append(t)
 
         def fine(where: list[tuple[float, float]], look: Callable[[float, Any], None]) -> list[Sampled]:
@@ -390,7 +508,9 @@ def find_person(
         missed = [r for r, s in zip(ranges, fine(ranges, check)) if s.late or (s.ended and not s.checked)]
         if missed:  # their seeks skipped frames: read through from the start, checking only there
             fine([(0.0, max(b for _, b in missed))], lambda t, frame: any(a <= t <= b for a, b in missed) and check(t, frame))
-    return Found(stretches(hits, 1 / FINE_FPS, length, margin), length, estimate)
+    if hits:
+        hits = hits + turned(seen, threshold, cuts)
+    return Found(stretches(hits, 1 / FINE_FPS, length, margin, cuts), length, estimate)
 
 
 def _media_start(track) -> float:

@@ -20,7 +20,7 @@ import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, wait
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
@@ -311,6 +311,7 @@ class FaceMatcher:
 
     def embeddings(self, img: np.ndarray) -> list[tuple[Face, np.ndarray]]:
         faces = self.detector.detect(img)
+        b = 0
         if not faces:
             # SCRFD misses a face that fills the frame (tight crops); a border shrinks it into range
             b = int(max(img.shape[:2]) * PAD_RETRY)
@@ -318,7 +319,9 @@ class FaceMatcher:
             faces = self.detector.detect(img)
         if not faces:
             return []
-        return list(zip(faces, self.recognizer.embed_many(img, faces), strict=True))
+        found = self.recognizer.embed_many(img, faces)
+        placed = [replace(f, bbox=f.bbox - b, kps=f.kps - b) for f in faces]  # where they are without the border
+        return list(zip(placed, found, strict=True))
 
     def load_references(self, ref_dir: Path) -> int:
         """Build the reference centroid from the person common to the reference photos; returns photos kept.

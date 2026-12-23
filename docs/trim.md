@@ -20,7 +20,9 @@ The **Trim** section of the log shows the settings in use, one progress bar for 
 ## What it keeps
 
 - Every stretch where the person is on screen, including frames that show them with other people.
-- Half a second before and after each stretch by default. Stretches less than a second apart after that are joined.
+- The person's face turned sideways, in a shot where it also matches.
+- Half a second before and after each stretch by default, up to the nearest camera cut. Stretches less than a second apart in the same shot are joined.
+- No shots of other people alone: a stretch ends where the camera cuts away from the person.
 - The original's audio, cut with the picture to within a frame. The log says whether the new video has audio.
 - The original's capture date, location and title.
 
@@ -43,11 +45,11 @@ The **Trim** section of the log shows the settings in use, one progress bar for 
 |---|---|---|
 | Video format | HEVC | HEVC for smaller files, H.264 for older devices and players |
 | Finding the person | Standard | A frame each second; every 2 seconds (Fast); every half second (Thorough, about twice as long) |
-| Extra around each scene | Half a second | Kept before and after each stretch: half a second, one second, or none to cut tight |
+| Extra around each scene | Half a second | Kept before and after each stretch, within its shot: half a second, one second, or none to cut tight |
 
 ## How long it takes
 
-Trim checks the whole video at the **Finding the person** rate, then six frames a second where the person appears and leaves. A video up to a minute long is checked at six a second throughout. The more the person appears, the longer it takes: an 88-minute 720p film with the person in half of it takes about five and a half minutes on an M1 Max. [How it works](how-it-works.md#trim) has the details.
+Trim checks the whole video at the **Finding the person** rate, then six frames a second for three seconds around where the person appears and leaves. A video up to a minute long is checked at six a second throughout. The more the person appears, the longer it takes: an 88-minute 720p film with the person in half of it takes under eight minutes on an M1 Max. [How it works](how-it-works.md#trim) has the details.
 
 ## Limits
 

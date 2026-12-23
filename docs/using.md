@@ -121,7 +121,7 @@ Vaquero shows in the Dock, in the menu bar, or both; choose in **Settings**. One
 | Check for updates when Vaquero opens | on | See [Install](install.md#updates) |
 | Trim: Video format | HEVC | HEVC for smaller files, H.264 for older devices and players; both at the encoder's highest quality |
 | Trim: Finding the person | Standard | How often the whole video is checked: a frame each second, every 2 seconds (Fast) or every half second (Thorough, about twice as long) |
-| Trim: Extra around each scene | Half a second | Extra video kept before and after each stretch: half a second, one second or none |
+| Trim: Extra around each scene | Half a second | Extra video kept before and after each stretch, within its shot: half a second, one second or none |
 | Keep the newest scan logs and reports | `50` | Older ones are removed when Vaquero opens |
 
 **Access** lists each chosen folder as macOS sees it: OK, needs your permission, drive not connected, not found or no permission, and whether Vaquero has Full Disk Access, with buttons to the matching privacy settings. **Files** shows where the logs, the face model and the undo journal live. **Check Face Model** compares the model files with their pinned checksums and downloads a damaged model again; **Reset Settings…** forgets the folders, options and window size.

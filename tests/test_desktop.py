@@ -6,6 +6,7 @@ import plistlib
 import subprocess
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -13,9 +14,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QSettings, QUrl
 from PySide6.QtWidgets import QApplication
 
-from vaquero import access, menubar
+from vaquero import access, menubar, trim
 from vaquero import app as ui
 from vaquero.engine import Transfer, transfer_matches
+
+
+def bright_is_the_person(_matcher, frame) -> list[trim.Look]:
+    return [trim.Look(1.0, np.zeros(4), np.zeros(1))] if frame.mean() > 100 else []
 
 
 @pytest.fixture
@@ -401,9 +406,8 @@ def test_round_up_trims_the_videos_it_placed(
 ) -> None:
     import logging
 
-    from vaquero import trim
 
-    monkeypatch.setattr(trim, "_matches", lambda _m, frame, _t: frame.mean() > 100)
+    monkeypatch.setattr(trim, "_looks", bright_is_the_person)
     with caplog.at_level(logging.INFO, logger=ui.log.name):
         src, dest = _round_up(w, tmp_path, trim_on=True)
 
@@ -499,7 +503,6 @@ def test_a_quiet_check_that_fails_shows_no_dialog(w: "ui.Window") -> None:
 
 
 def test_trim_stops_before_a_video_with_no_room_for_its_trim(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from vaquero import trim
 
     monkeypatch.setattr(ui, "space_reserve", lambda folder: 1 << 60)
     job = ui.TrimWorker(object(), [_clip(tmp_path / "a.mp4")], "Anna", 0.35, trim.TrimOptions())  # type: ignore[arg-type]
@@ -513,9 +516,8 @@ def test_trim_stops_before_a_video_with_no_room_for_its_trim(tmp_path: Path, mon
 
 
 def test_a_video_that_cannot_be_trimmed_does_not_stop_the_rest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from vaquero import trim
 
-    monkeypatch.setattr(trim, "_matches", lambda _m, frame, _t: frame.mean() > 100)
+    monkeypatch.setattr(trim, "_looks", bright_is_the_person)
     good = _clip(tmp_path / "good.mp4")
     job = ui.TrimWorker(object(), [tmp_path / "gone.mp4", good], "Anna", 0.35, trim.TrimOptions())  # type: ignore[arg-type]
     got: list[object] = []
@@ -529,10 +531,9 @@ def test_a_video_that_cannot_be_trimmed_does_not_stop_the_rest(tmp_path: Path, m
 def test_round_up_trims_only_videos_it_placed_and_not_twice(
     w: "ui.Window", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from vaquero import trim
     from vaquero.engine import Outcome
 
-    monkeypatch.setattr(trim, "_matches", lambda _m, frame, _t: frame.mean() > 100)
+    monkeypatch.setattr(trim, "_looks", bright_is_the_person)
     src, dest = _round_up(w, tmp_path, trim_on=True)
     assert (dest / "clip.Anna.mp4").is_file()
 
@@ -564,7 +565,6 @@ def test_a_cancelled_round_up_trims_nothing(w: "ui.Window", tmp_path: Path) -> N
 
 
 def test_a_failed_trim_pass_keeps_the_round_up_summary(w: "ui.Window") -> None:
-    from vaquero import trim
 
     w.job = ui.TrimWorker(object(), [], "Anna", 0.35, trim.TrimOptions())  # type: ignore[arg-type]
     w.round_up_summary = "copied 2, 0 failed"

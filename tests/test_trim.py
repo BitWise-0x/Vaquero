@@ -415,23 +415,42 @@ def test_an_export_whose_file_still_grows_is_not_a_stall(tmp_path: Path) -> None
     assert not session.cancelled
 
 
-def test_a_stalled_export_is_started_once_more(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_stalled_export_is_started_again_until_its_last_try(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     video = make_video(tmp_path / "src.mp4", 2, 30, (0.0, 2.0))
     real, calls = trim._await, []
 
-    def stall_first(session, *args) -> None:
+    def stall_until_the_last(session, *args) -> None:
         calls.append(session)
-        if len(calls) == 1:
+        if len(calls) < trim.EXPORT_TRIES:
             session.cancelExport()
             raise ExportStalled("stuck")
         real(session, *args)
 
-    monkeypatch.setattr(trim, "_await", stall_first)
+    monkeypatch.setattr(trim, "_await", stall_until_the_last)
 
     dst = export(video, [(0.0, 1.0)], tmp_path / "out.mp4", lambda _: None, lambda: False)
 
-    assert len(calls) == 2 and duration(dst) == pytest.approx(1.0, abs=0.05)
+    assert len(calls) == trim.EXPORT_TRIES and duration(dst) == pytest.approx(1.0, abs=0.05)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["out.mp4", "src.mp4"]
+
+
+def test_an_export_that_stalls_every_time_is_an_error_and_leaves_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    video = make_video(tmp_path / "src.mp4", 2, 30, (0.0, 2.0))
+    calls = []
+
+    def stall(session, *args) -> None:
+        calls.append(session)
+        raise ExportStalled("stuck")
+
+    monkeypatch.setattr(trim, "_await", stall)
+
+    with pytest.raises(ExportStalled):
+        export(video, [(0.0, 1.0)], tmp_path / "out.mp4", lambda _: None, lambda: False)
+
+    assert len(calls) == trim.EXPORT_TRIES
+    assert [p.name for p in tmp_path.iterdir()] == ["src.mp4"]
 
 
 def test_a_stall_after_cancel_is_not_retried(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

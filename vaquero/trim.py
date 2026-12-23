@@ -34,7 +34,8 @@ PAD = 0.08  # seconds kept on each side of a stretch, under one frame of slack a
 JOIN_GAP = 1.0  # with a margin, stretches this close after it are joined: a cut under a second reads as a glitch
 SCORE_SHARE = 0.85  # share of the progress bar the face passes take; the export takes the rest
 SEEK_SLACK = 0.05  # a seek landing later than this past its target is retried from earlier
-STALL_SECONDS = 60.0  # an export whose progress and file both stay still this long is restarted once
+STALL_SECONDS = 60.0  # an export whose progress and file both stay still this long is restarted
+EXPORT_TRIES = 4  # macOS stalls an export at random, about one in ten of short ones
 ENDED_EARLY = 0.9  # decoding that stops before this share of the container's length is reported
 PARTIAL = ".vaquero-trim.partial.mp4"  # the export's working name in the destination folder
 
@@ -354,7 +355,7 @@ def export(
     with objc.autorelease_pool():
         asset, comp = _composition(src, keep)
         try:
-            for attempt in (1, 2):
+            for attempt in range(1, EXPORT_TRIES + 1):
                 session = AVF.AVAssetExportSession.alloc().initWithAsset_presetName_(comp, PRESETS[fmt])
                 if session is None:
                     raise OSError(f"this Mac cannot export {fmt.name} video")
@@ -368,9 +369,9 @@ def export(
                     _await(session, progress, cancelled, tmp)
                     break
                 except ExportStalled as e:
-                    if attempt == 2 or cancelled():
+                    if attempt == EXPORT_TRIES or cancelled():
                         raise
-                    log.warning("trim export of %s: %s; starting it again", src.name, e)
+                    log.warning("trim export of %s: %s; starting it again (try %d of %d)", src.name, e, attempt + 1, EXPORT_TRIES)
             if dst.exists():  # something took the name while the export ran
                 dst = _free_name(dst)
             os.replace(tmp, dst)

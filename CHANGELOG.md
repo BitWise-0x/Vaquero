@@ -2,6 +2,22 @@
 
 <!-- version list -->
 
+## v0.35.0 (2026-12-23)
+
+### Documentation
+
+- How it works names the recognizer kept compiled between scans
+  ([`fdfbf5c`](https://github.com/BitWise-0x/Vaquero/commit/fdfbf5cc81da09e8207bad32de75ec36af63c6ea))
+
+- Screenshots at 0.34.7 with the Matches list and Trim to the person, sample person Jane Doe
+  ([`db1d3dd`](https://github.com/BitWise-0x/Vaquero/commit/db1d3dd222f7dda8d7608e43f99600e67ea92374))
+
+### Features
+
+- **scan**: Check video frames by time, one every 30 seconds by default
+  ([`f73c586`](https://github.com/BitWise-0x/Vaquero/commit/f73c5867783313a5bccaad1dcd5aee03b56d93d0))
+
+
 ## v0.34.7 (2026-12-20)
 
 ### Bug Fixes

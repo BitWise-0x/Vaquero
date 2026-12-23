@@ -309,3 +309,20 @@ def test_the_scan_report_records_what_round_up_did(tmp_path: Path) -> None:
     ui.record_dispositions(report, [b], {b: Outcome("moved", "/dest/b.jpg")})
     rows = {r["file"]: r for r in csv.DictReader(report.open())}
     assert (rows["a.jpg"]["disposition"], rows["b.jpg"]["disposition"]) == ("moved, replaced existing", "moved")
+
+
+def test_a_reference_that_is_a_poor_match_is_kept_with_a_warning(photos, tmp_path: Path, monkeypatch, caplog) -> None:
+    turned = engine._unit(0.31 * engine._unit(_direction("alex")) + 0.95 * engine._unit(_direction("sam")))
+    direction = _direction
+    monkeypatch.setitem(
+        globals(), "_direction", lambda name, salt="": turned if name == "turned" else direction(name, salt)
+    )
+    monkeypatch.setitem(globals(), "SPREAD", 0.0)
+    refs = tmp_path / "refs"
+    for i in range(3):
+        photos(refs, f"alex{i}.jpg", [(900.0, "alex")])
+    photos(refs, "turned.jpg", [(900.0, "turned")])
+
+    assert matcher().load_references(refs) == 4
+    warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warned) == 1 and "poor match" in warned[0] and warned[0].endswith("turned.jpg")

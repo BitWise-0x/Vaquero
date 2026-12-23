@@ -364,8 +364,12 @@ def test_video_frames_soon_gives_up_on_a_header_claiming_hours_the_file_lacks(mo
 def test_video_frames_reads_on_past_a_damaged_part(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_video(monkeypatch, 60, lambda n: not 18 <= n < 36)
     got = list(engine.video_frames(Path("a.mov"), 30))
-    assert got[:18] == list(range(18))
-    assert got[-20:] == list(range(40, 60))
+    assert got == [*range(18), *range(36, 60)]
+
+
+def test_video_frames_keeps_a_short_readable_part_it_found_amid_damage(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_video(monkeypatch, 240, lambda n: 57 <= n < 63)
+    assert list(engine.video_frames(Path("a.mov"), 30)) == list(range(57, 63))
 
 
 def test_video_frames_skips_scattered_unreadable_frames_only(monkeypatch: pytest.MonkeyPatch) -> None:

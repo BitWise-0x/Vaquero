@@ -29,5 +29,6 @@ The log's **Reference face** section lists each reference photo kept, with how c
 |---|---|
 | `reference has no face` | No face was found in that photo, usually a profile, a covered face or a very small one. Replace it with a clearer photo. |
 | `reference dropped, its face is a different person from the others` | That photo shows someone else. Remove it or replace it. |
+| `reference kept, but its face is a poor match for the others` | The photo is used, but may show someone else or a hard angle. Check it, and replace it with a clearer photo. |
 | `the reference photos show two people about equally often` | Two people appear together in most photos. Add a photo of the person alone. |
 | `references disagree with each other` | No two photos show the same person. Check the folder. |

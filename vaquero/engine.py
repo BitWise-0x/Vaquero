@@ -55,6 +55,8 @@ MODEL_WORKERS = 2
 POLL_SECONDS = 0.25  # how often a scan waiting on slow files checks for cancel
 # a reference photo whose chosen face sits this far from the average of the other references is someone else
 REF_OUTLIER_SIM = 0.25
+# kept below this, but reported: a poor likeness pulls the reference face away from the person
+REF_WEAK_SIM = 0.35
 # two people this close in how often they appear across the references leave the choice in doubt
 REF_AMBIGUOUS = 0.9
 # a face "agrees" with a single reference photo at this similarity; lookalikes match the centroid but few photos
@@ -363,9 +365,15 @@ class FaceMatcher:
                     "reference dropped, its face is a different person from the others (sim %.3f): %s", sim, name,
                     extra={"link": ref_paths[name], "link_text": name},
                 )
+                continue
+            if sim < REF_WEAK_SIM:
+                log.warning(
+                    "reference kept, but its face is a poor match for the others (sim %.3f): %s", sim, name,
+                    extra={"link": ref_paths[name], "link_text": name},
+                )
             else:
                 log.info("kept %.3f · %s", sim, name, extra={"link": ref_paths[name], "link_text": name})
-                kept.append(e)
+            kept.append(e)
         if not kept:
             raise ValueError("references disagree with each other, no consistent face")
         self.refs = np.stack(kept)
@@ -454,24 +462,27 @@ def video_frames(path: Path, every: float = DEFAULT_FRAME_EVERY) -> Iterator[np.
             log.warning("unreadable video: %s", path, extra={"link": path, "link_text": str(path)})
             return
         samples = _sample_count(total, cap.get(cv2.CAP_PROP_FPS), every)
-        i, step, read, missed, skipped = 0, 1, 0, 0, False
+        i, step, ahead, read, missed, skipped = 0, 1, 0, 0, 0, False
         while i < samples:
             cap.set(cv2.CAP_PROP_POS_FRAMES, int(total * (i + 0.5) / samples))
             ok, frame = cap.read()
+            if ok and step > 1:  # readable again: back to just after the last unreadable frame
+                i, step, ahead, missed = i - step + 1, 1, i, 0
+                continue
             if ok:
-                step, missed, read = 1, 0, read + 1
+                missed, read = 0, read + 1
                 yield frame
             else:
                 missed += 1
                 # a damaged part, or a header claiming hours the file lacks: look for more in a few places further on
-                if missed == MIN_VIDEO_FRAMES:
+                if step == 1 and missed >= MIN_VIDEO_FRAMES and i >= ahead:
                     step, skipped = max(1, math.ceil((samples - i) / MIN_VIDEO_FRAMES)), True
             i += step
         link = {"link": path, "link_text": path.name}
         if not read:
             log.warning("no frame of %s could be read", path.name, extra=link)
         elif skipped:
-            log.warning("%s could be read only in part; the rest is not checked", path.name, extra=link)
+            log.warning("%s could be read only in part; the unreadable parts were not checked", path.name, extra=link)
     finally:
         cap.release()
 

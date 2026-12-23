@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.37.0 (2026-12-23)
+
+### Features
+
+- **trim**: Keep sideways faces, and end each scene where the camera cuts away
+  ([`e35c4bb`](https://github.com/BitWise-0x/Vaquero/commit/e35c4bba7c30394c28d042da14e0e82927820bb2))
+
+
 ## v0.36.2 (2026-12-23)
 
 ### Bug Fixes

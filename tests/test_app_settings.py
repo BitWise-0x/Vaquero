@@ -97,13 +97,14 @@ def test_trim_options_read_what_settings_stored(tmp_path: Path) -> None:
 
 
 def test_trim_options_ignore_values_they_do_not_know(tmp_path: Path) -> None:
-    from vaquero.settings import TRIM_FORMAT_KEY, TRIM_MARGIN_KEY, TRIM_SEARCH_KEY, trim_options
+    from vaquero.settings import TRIM_FORMAT_KEY, TRIM_MARGIN_KEY, TRIM_SEARCH_KEY, TRIM_WHOLE_KEY, trim_options
     from vaquero.trim import TrimOptions
 
     s = _ini(tmp_path / "s.ini")
     s.setValue(TRIM_FORMAT_KEY, "prores")
     s.setValue(TRIM_SEARCH_KEY, "1")
     s.setValue(TRIM_MARGIN_KEY, 7)
+    s.setValue(TRIM_WHOLE_KEY, 7)
 
     assert trim_options(s) == TrimOptions()
 
@@ -128,6 +129,18 @@ def test_the_trim_settings_save_what_is_picked(tmp_path: Path, monkeypatch: pyte
 
         assert (got.format, got.search, got.margin) == (Format.H264, Search.FAST, 1.0)
         assert SettingsDialog(window).trim_search.currentData() == "fast"  # reopened, it shows the saved choice
+
+        assert (got.whole_shot, got.between) == (10.0, True) and dialog.trim_between.isEnabled()
+        dialog.trim_whole.setCurrentIndex(dialog.trim_whole.findData(0.0))
+        got = trim_options(window.settings)
+        assert got.whole_shot == 0.0 and not dialog.trim_between.isEnabled() and dialog.trim_margin.isEnabled()
+        assert SettingsDialog(window).trim_whole.currentData() == 0.0  # Off is kept, not read as unset
+        dialog.trim_whole.setCurrentIndex(dialog.trim_whole.findData(20.0))
+        dialog.trim_between.setChecked(False)
+        got = trim_options(window.settings)
+        assert got.whole_shot == 20.0 and not got.between
+        assert dialog.trim_between.isEnabled() and not dialog.trim_margin.isEnabled()
+        assert SettingsDialog(window).trim_whole.currentData() == 20.0
     finally:
         window.status_item.timer.stop()
 

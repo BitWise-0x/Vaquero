@@ -269,7 +269,8 @@ def trim_run(w: ui.Window) -> None:
     w.progress_line = None
     w.resize(w.width(), 1050)
     ui.section("Trim")
-    ui.log.info("1 video to %s, threshold %.2f, HEVC, standard search, margin 0.5 s", REFS.name, w.threshold.value())
+    ui.log.info("1 video to %s, threshold %.2f, HEVC, standard search, %s", REFS.name, w.threshold.value(),
+                ui.TrimOptions().kept())
     ui.log.info("trimming %s, 1 of 1", video.name, extra={"link": video, "link_text": video.name})
     QApplication.processEvents()
     w.round_up_summary = f"copied {len(SAMPLE)}, 0 failed. Undo list in {w.journal.name}"

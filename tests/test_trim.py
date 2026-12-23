@@ -220,6 +220,101 @@ def test_short_shots_of_someone_else_between_shots_of_the_person_are_dropped(
     assert got == [pytest.approx((40 + 2.75 * k, 42 + 2.75 * k), abs=0.01) for k in range(5)]
 
 
+GONE, STRANGER, THEM = 20, 120, 220  # what a frame's brightness stands for in shots()
+
+
+def shots(path: Path, *plan: tuple[float, int, bool | None], fps: int = 12) -> Path:
+    """A video of shots, each (seconds, who, face): grey levels a cut apart, with a mark where a face shows."""
+    out = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (128, 128))
+    for seconds, who, faced in plan:
+        for k in range(round(seconds * fps)):
+            frame = np.full((128, 128, 3), who, np.uint8)
+            if faced is True or (faced is None and k < 2 * fps):  # None: a face for the first two seconds only
+                frame[:16, :16] = 255 if who < 200 else 0
+            out.write(frame)
+    out.release()
+    return path
+
+
+@pytest.fixture
+def marked_faces(monkeypatch: pytest.MonkeyPatch) -> None:
+    def looks(_m, frame) -> list[trim.Look]:
+        corner, who = float(frame[2:12, 2:12].mean()), float(frame[64:, 64:].mean())
+        if abs(corner - who) < 40:
+            return []
+        return [face(1.0) if who > 170 else face(0.0, who=1)]
+
+    monkeypatch.setattr(trim, "_looks", looks)
+
+
+@pytest.mark.parametrize("lead", [5.0, 70.0])  # a short video is checked closely throughout, a long one is not
+def test_a_whole_shot_is_kept_from_cut_to_cut(tmp_path: Path, marked_faces: None, lead: float) -> None:
+    video = shots(tmp_path / "v.mp4", (lead, GONE, False), (8, THEM, None), (4, STRANGER, True), (20, GONE, False))
+
+    face_only = search(video, margin=0.5).stretches
+    whole = search(video, margin=0.5, whole_shot=10.0).stretches
+
+    assert face_only == [pytest.approx((lead, lead + 2.6), abs=0.2)]
+    assert whole == [pytest.approx((lead, lead + 8), abs=0.01)]
+
+
+@pytest.mark.parametrize("lead", [5.0, 70.0])
+def test_shots_without_a_face_are_kept_between_theirs_only_when_asked(
+    tmp_path: Path, marked_faces: None, lead: float
+) -> None:
+    video = shots(
+        tmp_path / "v.mp4", (lead, GONE, False), (4, THEM, True), (3, GONE, False), (3, THEM, True),
+        (2, STRANGER, True), (2, GONE, False), (3, THEM, True), (14, GONE, False), (3, THEM, True), (6, GONE, False),
+    )
+    at = [lead + n for n in (4, 7, 10, 12, 14, 17, 31, 34)]
+
+    whole = search(video, whole_shot=10.0).stretches
+    between = search(video, whole_shot=10.0, between=True).stretches
+
+    shown = [(lead, at[0]), (at[1], at[2]), (at[4], at[5]), (at[6], at[7])]
+    assert whole == [pytest.approx(s, abs=0.01) for s in shown]
+    # the first gap is filled; of the second the stranger's shot is left out; the third is too long
+    assert between == [pytest.approx(s, abs=0.01) for s in [(lead, at[2]), (at[3], at[5]), (at[6], at[7])]]
+
+
+def test_a_shot_seen_only_by_the_coarse_pass_is_not_taken_as_faceless() -> None:
+    kept, cuts = [(0.0, 9.998), (15.002, 20.0)], [10.0, 15.0]
+    coarse = {float(t): [] for t in range(20)}
+    fine = {t / 6: [] for t in range(120)}
+    stranger = {**fine, 12.5: [face(0.0, who=1)]}
+    hole = {t: looks for t, looks in fine.items() if not 12.0 < t < 12.7}
+
+    assert trim.bridge(kept, coarse, cuts, True) == kept
+    assert trim.bridge(kept, hole, cuts, True) == kept
+    assert trim.bridge(kept, stranger, cuts, True) == kept
+    assert trim.bridge(kept, fine, cuts, True) == [(0.0, 20.0)]
+
+
+@pytest.mark.parametrize(("reach", "kept"), [(10.0, (30.0, 52.0)), (30.0, (10.0, 72.0))])
+def test_a_video_filmed_in_one_take_is_kept_up_to_the_limit(
+    tmp_path: Path, marked_faces: None, reach: float, kept: tuple[float, float]
+) -> None:
+    video = tmp_path / "take.mp4"
+    out = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"mp4v"), 12, (128, 128))
+    for k in range(100 * 12):
+        frame = np.full((128, 128, 3), THEM, np.uint8)
+        if 40 * 12 <= k < 42 * 12:
+            frame[:16, :16] = 0
+        out.write(frame)
+    out.release()
+
+    got = search(video, whole_shot=reach, between=True).stretches
+
+    assert got == [pytest.approx(kept, abs=1.1)]  # to one coarse step
+
+
+def test_the_log_names_only_the_settings_in_effect() -> None:
+    assert TrimOptions().kept() == "whole shots up to 10 s, faceless shots in between"
+    assert TrimOptions(whole_shot=20.0, between=False).kept() == "whole shots up to 20 s"
+    assert TrimOptions(whole_shot=0.0).kept() == "margin 0.5 s"
+    assert TrimOptions(whole_shot=0.0, margin=0.0).kept() == "no margin"
+
+
 def test_windows_reach_one_coarse_step_and_merge() -> None:
     assert windows([10.0, 11.0, 30.0], 100.0, 1.0) == [(9.0, 12.0), (29.0, 31.0)]
     assert windows([10.0], 100.0, 2.0) == [(8.0, 12.0)]

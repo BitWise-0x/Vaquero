@@ -249,8 +249,9 @@ threshold. By default it looks at one frame a second through the whole video, th
 so a long video takes a few minutes. A face turned sideways next to
 a match is kept too, and a stretch ends where the camera cuts away. Cancel stops the pass, and the video being
 trimmed gets nothing written.
-<b>Vaquero &gt; Settings</b> sets the format (HEVC or H.264), how often the whole video is checked and the margin kept
-around each stretch (half a second by default). Undo leaves trimmed videos in place. <a href="{trim_url}">More on the website</a>, with screenshots.</p>
+<b>Vaquero &gt; Settings</b> sets the format (HEVC or H.264), how often the whole video is checked and how much of each
+scene is kept: by default the person's shots from cut to cut, also while their face is out of view, up to ten seconds
+either side of a match. Undo leaves trimmed videos in place. <a href="{trim_url}">More on the website</a>, with screenshots.</p>
 
 <h3>Undo</h3>
 <p><b>Edit &gt; Undo</b> (<b>⌘Z</b>) reverses the last copy or move: moved files go back to where they were, copies go to
@@ -2057,9 +2058,9 @@ class Window(QMainWindow):
         options = trim_options(self.settings)
         section("Trim")
         log.info(
-            "%s to %s, threshold %.2f, %s, %s search, margin %s", plural(len(videos), "video"), self.scan_person,
+            "%s to %s, threshold %.2f, %s, %s search, %s", plural(len(videos), "video"), self.scan_person,
             self.threshold.value(), options.format.name, options.search.value,
-            f"{options.margin:g} s" if options.margin else "none",
+            options.kept(),
         )
         trims = TrimWorker(self.scan_matcher, videos, self.scan_person, self.threshold.value(), options)
         trims.progress.connect(self._on_trim_progress, QUEUED)

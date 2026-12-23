@@ -62,6 +62,7 @@ FINE_FPS = 6.0
 SHORT_VIDEO = 60.0  # videos up to this long get the fine pass throughout
 PAD = 0.08  # seconds kept on each side of a stretch, under one frame of slack at 6 fps
 JOIN_GAP = 1.0  # with a margin, stretches this close after it in one shot are joined: so short a skip reads as a glitch
+BETWEEN = 10.0  # seconds; shots without a face are kept between two of the person's this close
 NEAR = 3.0  # seconds either side of a match, in its shot, searched closely for a face turned sideways
 CUT = 12.0  # a frame differs from the one before by this much (mean of 0 to 255) where the camera cuts
 CUT_SLACK = 2e-3  # seconds
@@ -104,6 +105,16 @@ class TrimOptions:
     search: Search = Search.STANDARD
     margin: float = 0.5  # seconds kept on each side of a stretch, beyond PAD
     folder: Path | None = None  # where the trimmed video goes; None is beside the original
+    # seconds a shot the person is in is kept either side of a match, face in view or not; a video filmed in one take
+    # is one shot. 0 is off
+    whole_shot: float = 10.0
+    between: bool = True  # with whole_shot, also the shots between them where no face shows
+
+    def kept(self) -> str:
+        """What is kept around a match, for the log."""
+        if self.whole_shot:
+            return f"whole shots up to {self.whole_shot:g} s" + (", faceless shots in between" if self.between else "")
+        return f"margin {self.margin:g} s" if self.margin else "no margin"
 
 
 Progress = Callable[[float], None]  # fraction done, 0 to 1
@@ -171,6 +182,49 @@ def find_cuts(changes: list[tuple[float, float]]) -> list[float]:
 def _thumbnail(frame) -> np.ndarray:
     skip = max(1, min(frame.shape[:2]) // 144)
     return cv2.resize(frame[::skip, ::skip], (64, 36), interpolation=cv2.INTER_AREA).astype(np.int16)
+
+
+def gaps(kept: list[tuple[float, float]], end: float, reach: float, whole: float) -> list[tuple[float, float]]:
+    """The time around kept stretches, up to reach from each, and all of what lies between two when that is no more
+    than whole."""
+    out: list[tuple[float, float]] = []
+    for k, (a, b) in enumerate([(0.0, 0.0), *kept]):
+        c = kept[k][0] if k < len(kept) else end
+        if k and k < len(kept) and c - b <= max(whole, 2 * reach):
+            out.append((b, c))
+            continue
+        if k:
+            out.append((b, min(b + reach, c)))
+        if k < len(kept):
+            out.append((max(b, c - reach), c))
+    return [(a, b) for a, b in out if b - a > 2 * CUT_SLACK]
+
+
+def bridge(
+    kept: list[tuple[float, float]], seen: dict[float, list[Look]], cuts: list[float], between: bool
+) -> list[tuple[float, float]]:
+    """kept with the stretches that meet at a cut joined and, with between, the shots without a face added where no
+    more than BETWEEN separates two whole shots."""
+    out = list(kept)
+    if between:
+        times = sorted(seen)
+        for (_, b), (c, _) in zip(kept, kept[1:]):
+            inside = [t for t in cuts if b <= t <= c]
+            if c - b > BETWEEN or not inside or inside[0] - b > 2 * CUT_SLACK or c - inside[-1] > 2 * CUT_SLACK:
+                continue
+            for start, stop in zip(inside, inside[1:]):
+                looked = times[bisect.bisect_left(times, start - 1e-3) : bisect.bisect_left(times, stop - 1e-3)]
+                # the coarse pass alone could step over a brief face
+                close = looked and np.diff([start, *looked, stop]).max() <= 2.5 / FINE_FPS
+                if close and not any(seen[t] for t in looked):
+                    out.append((start + CUT_SLACK, stop - CUT_SLACK))
+    joined: list[tuple[float, float]] = []
+    for a, b in sorted(out):
+        if joined and a - joined[-1][1] <= 2 * CUT_SLACK + 1e-6:
+            joined[-1] = (joined[-1][0], b)
+        else:
+            joined.append((a, b))
+    return joined
 
 
 def windows(hits: list[float], end: float, reach: float) -> list[tuple[float, float]]:
@@ -450,9 +504,13 @@ def edges(
 
 def find_person(
     matcher: FaceMatcher, path: Path, threshold: float, progress: Progress, cancelled: Cancelled,
-    coarse_fps: float = COARSE_FPS[Search.STANDARD], margin: float = 0.0,
+    coarse_fps: float = COARSE_FPS[Search.STANDARD], margin: float = 0.0, whole_shot: float = 0.0,
+    between: bool = False,
 ) -> Found:
-    """The stretches of the video at path where a face matches, or is the person's turned sideways."""
+    """The stretches of the video at path where a face matches, or is the person's turned sideways; with whole_shot,
+    the shots where one does, up to that many seconds either side of it."""
+    if whole_shot:
+        margin = whole_shot
     cap = cv2.VideoCapture(str(path))
     try:
         if not cap.isOpened():
@@ -490,7 +548,12 @@ def find_person(
         # the person's first frame lies within one coarse step before a hit
         step = 1 / coarse_fps
         coarse, hits = hits, []
-        if margin and step - 2 * (margin + PAD) < JOIN_GAP:
+        if whole_shot:  # a shot with a hit is settled: only what lies around it is left to check
+            hits = coarse
+            ranges = gaps(
+                stretches(coarse, 1 / FINE_FPS, length, margin, cuts), length, max(step, NEAR), BETWEEN * between
+            )
+        elif margin and step - 2 * (margin + PAD) < JOIN_GAP:
             # between two hits a step apart in one shot, the margin and JOIN_GAP close all but rare sub-second flicker
             ranges, hits = edges(coarse, length, max(step, NEAR), 1.5 * step, cuts)
         else:
@@ -510,7 +573,8 @@ def find_person(
             fine([(0.0, max(b for _, b in missed))], lambda t, frame: any(a <= t <= b for a, b in missed) and check(t, frame))
     if hits:
         hits = hits + turned(seen, threshold, cuts)
-    return Found(stretches(hits, 1 / FINE_FPS, length, margin, cuts), length, estimate)
+    kept = stretches(hits, 1 / FINE_FPS, length, margin, cuts)
+    return Found(bridge(kept, seen, cuts, between) if whole_shot else kept, length, estimate)
 
 
 def _media_start(track) -> float:
@@ -768,7 +832,10 @@ def trim_video(
     folder = options.folder or src.parent
     if not os.access(folder, os.W_OK | os.X_OK):
         raise PermissionError(f"no permission to add files to {folder}")
-    found = find_person(matcher, src, threshold, progress, cancelled, COARSE_FPS[options.search], options.margin)
+    found = find_person(
+        matcher, src, threshold, progress, cancelled, COARSE_FPS[options.search], options.margin, options.whole_shot,
+        options.between,
+    )
     if found.length < ENDED_EARLY * found.estimate:
         log.warning(
             "%s could be read only to %.0f s of its %.0f s; the rest is left out", src.name, found.length, found.estimate,

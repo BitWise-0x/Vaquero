@@ -50,6 +50,8 @@ KEEP_SCANS_KEY = "scan_logs_kept"
 TRIM_FORMAT_KEY = "trim_format"
 TRIM_SEARCH_KEY = "trim_search"
 TRIM_MARGIN_KEY = "trim_margin"
+TRIM_WHOLE_KEY = "trim_whole_shot"
+TRIM_BETWEEN_KEY = "trim_between"
 TRIM_URL = "https://vaquero.bitwise0x.com/docs/trim/"
 
 # label, stored value; the first is the default
@@ -60,6 +62,9 @@ TRIM_SEARCHES = (
     ("Thorough: a frame every half second", Search.THOROUGH.value),
 )
 TRIM_MARGINS = (("Half a second", 0.5), ("One second", 1.0), ("None, cut tight", 0.0))
+TRIM_WHOLES = (  # seconds either side of a match
+    ("Off", 0.0), ("Up to 10 seconds", 10.0), ("Up to 20 seconds", 20.0), ("Up to 30 seconds", 30.0),
+)
 
 
 def trim_options(settings: QSettings) -> TrimOptions:
@@ -67,10 +72,13 @@ def trim_options(settings: QSettings) -> TrimOptions:
     fmt = settings.value(TRIM_FORMAT_KEY, Format.HEVC.value, type=str)
     search = settings.value(TRIM_SEARCH_KEY, Search.STANDARD.value, type=str)
     margin = settings.value(TRIM_MARGIN_KEY, TrimOptions.margin, type=float)
+    whole = settings.value(TRIM_WHOLE_KEY, TrimOptions.whole_shot, type=float)
     return TrimOptions(
         format=Format(fmt) if fmt in Format._value2member_map_ else Format.HEVC,
         search=Search(search) if search in Search._value2member_map_ else Search.STANDARD,
         margin=margin if margin in {m for _, m in TRIM_MARGINS} else TrimOptions.margin,
+        whole_shot=whole if whole in {w for _, w in TRIM_WHOLES} else TrimOptions.whole_shot,
+        between=settings.value(TRIM_BETWEEN_KEY, TrimOptions.between, type=bool),
     )
 STATE_COLORS = {access.FolderState.OK: theme.MATCH, access.FolderState.NOT_SET: theme.DIM}
 
@@ -136,17 +144,19 @@ class SettingsDialog(QDialog):
 
     # Trim
 
-    def _choice(self, key: str, choices: tuple, kind: type) -> QComboBox:
+    def _choice(self, key: str, choices: tuple, kind: type, default: float | str | None = None) -> QComboBox:
+        default = choices[0][1] if default is None else default
         combo = QComboBox()
         for label, value in choices:
             combo.addItem(label, value)
-        saved = self.settings.value(key, choices[0][1], type=kind)
-        combo.setCurrentIndex(next((i for i, (_, v) in enumerate(choices) if v == saved), 0))
+        saved = self.settings.value(key, default, type=kind)
+        values = [v for _, v in choices]
+        combo.setCurrentIndex(values.index(saved if saved in values else default))
         combo.currentIndexChanged.connect(lambda _: self.settings.setValue(key, combo.currentData()))
         return combo
 
     @staticmethod
-    def _hinted(control: QComboBox, hint: str) -> QWidget:
+    def _hinted(control: QWidget, hint: str) -> QWidget:
         """control above a muted one-line hint."""
         holder = QWidget()
         column = QVBoxLayout(holder)
@@ -186,9 +196,24 @@ class SettingsDialog(QDialog):
             self.trim_search, "Thorough catches brief scenes, in twice the time."
         ))
         form.addRow("Extra around each scene", self._hinted(
-            self.trim_margin, "Video kept before and after each scene with the person."
+            self.trim_margin, "Video kept before and after each scene. Used with whole shots off."
         ))
+        self.trim_whole = self._choice(TRIM_WHOLE_KEY, TRIM_WHOLES, float, TrimOptions.whole_shot)
+        self.trim_between = QCheckBox("Keep faceless shots in between")
+        self.trim_between.setChecked(self.settings.value(TRIM_BETWEEN_KEY, TrimOptions.between, type=bool))
+        self.trim_whole.currentIndexChanged.connect(lambda _: self._whole_changed())
+        self.trim_between.toggled.connect(lambda on: self.settings.setValue(TRIM_BETWEEN_KEY, on))
+        form.addRow("Keep the whole shot", self._hinted(
+            self.trim_whole, "Also while their face is out of view."
+        ))
+        form.addRow("", self._hinted(self.trim_between, "Short shots between two of theirs."))
+        self._whole_changed()
         return box
+
+    def _whole_changed(self) -> None:
+        on = self.trim_whole.currentData() > 0
+        self.trim_between.setEnabled(on)
+        self.trim_margin.setEnabled(not on)  # a whole shot has nothing around it to add
 
     def _presence_changed(self) -> None:
         dock, menu_bar = self.dock.isChecked(), self.menu_bar.isChecked()

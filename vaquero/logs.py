@@ -139,7 +139,7 @@ def describe(e: BaseException) -> str:
             return f"Lost the connection to {shown}. Check the drive or network share and try again."
         return f"{e.strerror or e} ({shown})." if e.strerror else f"{e}."
     if isinstance(e, MemoryError):
-        return "Ran out of memory. Close other apps, or scan fewer frames per video."
+        return "Ran out of memory. Close other apps and try again."
     return f"Something went wrong: {e}. The details are in the log." if str(e) else "Something went wrong. The details are in the log."
 
 

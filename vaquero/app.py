@@ -111,7 +111,8 @@ from vaquero.settings import (
 from vaquero.remote import COREML_CACHE, DEFAULT_PACK, JOURNAL, LOG_DIR, MODELS_DIR, RemoteError, parse_version
 from vaquero.trim import TrimCancelled, TrimOptions, can_trim, trim_video
 from vaquero.engine import (
-    DEFAULT_VIDEO_FRAMES,
+    DEFAULT_FRAME_EVERY,
+    MIN_VIDEO_FRAMES,
     Conflict,
     FaceMatcher,
     JournalRow,
@@ -211,8 +212,9 @@ Raise it to drop doubtful matches, lower it to catch hard shots (small, blurred,
 Changing it after a scan updates the matches without scanning again.</li>
 <li><span class="term">Scan subfolders</span>: also look inside folders within the scan folder. Hidden folders are
 skipped. Matches from subfolders all land directly in the destination.</li>
-<li><span class="term">Include videos</span> and <span class="term">frames</span>: scan videos too, judging each on
-that many frames spread evenly through it. More frames catch a person who appears briefly, and take longer.</li>
+<li><span class="term">Include videos</span> and <span class="term">Check a frame every</span>: scan videos too,
+judging each on frames that far apart, at least {min_frames} per video. A shorter interval catches a person who appears
+briefly, and takes longer.</li>
 </ul>
 
 <h3>Output</h3>
@@ -701,13 +703,14 @@ class ScanWorker(Job):
         dest: Path,
         include_videos: bool,
         recursive: bool,
-        frames: int,
+        frame_every: int,
         report: Path,
         threshold: float,
     ) -> None:
         super().__init__()
         self.model_dir, self.refs, self.folder, self.dest = model_dir, refs, folder, dest
-        self.include_videos, self.recursive, self.frames, self.report = include_videos, recursive, frames, report
+        self.include_videos, self.recursive, self.report = include_videos, recursive, report
+        self.frame_every = frame_every
         self.threshold = threshold
         self._cancel = False
         self.ref_count = 0
@@ -746,7 +749,7 @@ class ScanWorker(Job):
                 w = csv.writer(fh)
                 w.writerow(["result", "score", "file", "kind", "faces", "ref_agree", "threshold", "path"])
                 results_iter = scan(
-                    matcher, paths, lambda: self._cancel, video_samples=self.frames, gone=lambda: not self.folder.is_dir()
+                    matcher, paths, lambda: self._cancel, frame_every=self.frame_every, gone=lambda: not self.folder.is_dir()
                 )
                 # closed on any way out, so a failed report write stops the scan's workers too
                 with closing(results_iter):
@@ -1052,13 +1055,14 @@ class Window(QMainWindow):
         self.videos = QCheckBox("Include videos")
         self.videos.setChecked(self.settings.value("videos", True, type=bool))
         self.videos.toggled.connect(lambda on: self.settings.setValue("videos", on))
-        self.frames = QSpinBox()
-        self.frames.setRange(1, 60)
-        self.frames.setValue(self.settings.value("frames", DEFAULT_VIDEO_FRAMES, type=int))
-        self.frames.valueChanged.connect(lambda n: self.settings.setValue("frames", n))
-        self.frames.setSuffix(" frames")
-        self.videos.toggled.connect(self.frames.setEnabled)
-        self.frames.setEnabled(self.videos.isChecked())
+        self.frame_every = QSpinBox()
+        self.frame_every.setRange(5, 600)
+        self.frame_every.setSingleStep(5)
+        self.frame_every.setValue(self.settings.value("frame_every", DEFAULT_FRAME_EVERY, type=int))
+        self.frame_every.valueChanged.connect(lambda n: self.settings.setValue("frame_every", n))
+        self.frame_every.setSuffix(" s")
+        self.videos.toggled.connect(self.frame_every.setEnabled)
+        self.frame_every.setEnabled(self.videos.isChecked())
         self.threshold = QDoubleSpinBox()
         self.threshold.setRange(0.2, 0.9)
         self.threshold.setSingleStep(0.01)
@@ -1072,12 +1076,12 @@ class Window(QMainWindow):
         scan_form.addRow("", self.subfolders)
         videos_row = QHBoxLayout()
         videos_row.addWidget(self.videos)
-        videos_row.addWidget(self.frames)
-        frames_hint = QLabel("to scan in each video")
-        frames_hint.setStyleSheet(f"color: {theme.MUTED}")
-        self.videos.toggled.connect(frames_hint.setEnabled)
-        frames_hint.setEnabled(self.videos.isChecked())
-        videos_row.addWidget(frames_hint)
+        every_label = QLabel("Check a frame every")
+        every_label.setStyleSheet(f"color: {theme.MUTED}")
+        self.videos.toggled.connect(every_label.setEnabled)
+        every_label.setEnabled(self.videos.isChecked())
+        videos_row.addWidget(every_label)
+        videos_row.addWidget(self.frame_every)
         videos_row.addStretch()
         scan_form.addRow("", videos_row)
 
@@ -1322,7 +1326,7 @@ class Window(QMainWindow):
             " li { margin-bottom: 4px; }"
         )
         text.setHtml(HELP_HTML.format(
-            version=__version__, review=REVIEW_BELOW, threshold=DEFAULT_THRESHOLD,
+            version=__version__, review=REVIEW_BELOW, threshold=DEFAULT_THRESHOLD, min_frames=MIN_VIDEO_FRAMES,
             match=MATCH_COLOR, warn=LEVEL_COLORS[logging.WARNING], error=LEVEL_COLORS[logging.ERROR], done=DONE_COLOR,
             trim_url=TRIM_URL,
         ))
@@ -1818,7 +1822,7 @@ class Window(QMainWindow):
             self.model.currentText(),
             self.threshold.value(),
             "on" if self.subfolders.isChecked() else "off",
-            f"{self.frames.value()} frames each" if self.videos.isChecked() else "off",
+            f"a frame every {self.frame_every.value()} s" if self.videos.isChecked() else "off",
         )
         self.scan_root, self.scan_report = source, report
         self.scan_matcher, self.scan_person = None, refs.name
@@ -1829,7 +1833,7 @@ class Window(QMainWindow):
             dest,
             self.videos.isChecked(),
             self.subfolders.isChecked(),
-            self.frames.value(),
+            self.frame_every.value(),
             report,
             self.threshold.value(),
         )

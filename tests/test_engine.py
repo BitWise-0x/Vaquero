@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import numpy as np
@@ -206,12 +207,12 @@ class FakeMatcher:
 
 
 def slow_loader(slow: set[str], release: threading.Event, failing: set[str] = frozenset()):
-    def load(path: Path, video_samples: int) -> list[np.ndarray]:
+    def load(path: Path, frame_every: float) -> Iterator[np.ndarray]:
         if path.name in failing:
             raise OSError("unreadable")
         if path.name in slow:
             release.wait(5)
-        return [np.zeros((2, 2, 3), np.uint8)]
+        yield np.zeros((2, 2, 3), np.uint8)
 
     return load
 
@@ -256,18 +257,157 @@ def test_scan_keeps_at_most_model_workers_in_the_model(monkeypatch: pytest.Monke
 
     class Counting(FakeMatcher):
         def best_score(self, frames):
-            with lock:
-                busy[0] += 1
-                peak[0] = max(peak[0], busy[0])
-            time.sleep(0.02)
-            with lock:
-                busy[0] -= 1
-            return super().best_score(frames)
+            n = 0
+            for _ in frames:
+                n += 1
+                with lock:
+                    busy[0] += 1
+                    peak[0] = max(peak[0], busy[0])
+                time.sleep(0.02)
+                with lock:
+                    busy[0] -= 1
+            return (1.0, n, 0)
 
     monkeypatch.setattr(engine, "_load_frames", slow_loader(set(), threading.Event()))
     paths = [Path(f"{i}.jpg") for i in range(12)] + [Path(f"{i}.mp4") for i in range(4)]
     assert len(list(engine.scan(Counting(), paths))) == 16
     assert peak[0] <= engine.MODEL_WORKERS
+
+
+def test_scan_scores_a_video_frame_by_frame_and_stops_at_the_next_one_when_cancelled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    decoded, scored, stop = [0], [0], threading.Event()
+    done = threading.Event()
+
+    def endless(path: Path, frame_every: float) -> Iterator[int]:
+        try:
+            while True:
+                decoded[0] += 1
+                yield decoded[0]
+        finally:
+            done.set()
+
+    class Matcher:
+        def best_score(self, frames) -> tuple[float, int, int]:
+            for n in frames:
+                assert n == decoded[0]  # nothing decoded ahead of the frame being scored
+                scored[0] = n
+                if n == 5:
+                    stop.set()
+                time.sleep(0.001)
+            return (0.0, scored[0], 0)
+
+    monkeypatch.setattr(engine, "_load_frames", endless)
+    assert list(engine.scan(Matcher(), [Path("a.mov")], stop.is_set)) == []
+    assert scored[0] >= 5
+    assert done.wait(5)
+
+
+def test_a_frame_that_fails_in_the_model_gives_its_turn_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Failing(FakeMatcher):
+        def best_score(self, frames):
+            next(iter(frames))
+            raise RuntimeError("model failed")
+
+    monkeypatch.setattr(engine, "_load_frames", slow_loader(set(), threading.Event()))
+    paths = [Path(f"{i}.jpg") for i in range(12)]
+    results: list[object] = []
+    t = threading.Thread(target=lambda: results.append(list(engine.scan(Failing(), paths))), daemon=True)
+    t.start()
+    t.join(5)
+    assert results == [[]]
+
+
+@pytest.mark.parametrize(
+    ("frames", "fps", "every", "count"),
+    [(24 * 7200, 24.0, 30, 240), (30 * 12, 30.0, 30, 10), (30 * 301, 30.0, 30, 11), (30, 1 / 60, 30, 30), (900, 0.0, 30, 10), (900, float("nan"), 30, 10)],
+)
+def test_a_video_is_sampled_by_time_with_a_minimum(frames: int, fps: float, every: float, count: int) -> None:
+    assert engine._sample_count(frames, fps, every) == count
+
+
+def fake_video(monkeypatch: pytest.MonkeyPatch, samples: int, readable: Callable[[int], bool]) -> list[int]:
+    """Every video is samples * 30 s long at 30 fps, readable at the 30 s samples picked; returns the samples read."""
+    reads: list[int] = []
+
+    class Capture:
+        def __init__(self, path: str) -> None:
+            self.at = 0
+
+        def isOpened(self) -> bool:
+            return True
+
+        def get(self, prop: int) -> float:
+            return 30.0 if prop == engine.cv2.CAP_PROP_FPS else 900.0 * samples
+
+        def set(self, prop: int, value: float) -> None:
+            self.at = int(value) // 900
+
+        def read(self) -> tuple[bool, int]:
+            reads.append(self.at)
+            return readable(self.at), self.at
+
+        def release(self) -> None:
+            pass
+
+    monkeypatch.setattr(engine.cv2, "VideoCapture", Capture)
+    return reads
+
+
+def test_video_frames_soon_gives_up_on_a_header_claiming_hours_the_file_lacks(monkeypatch: pytest.MonkeyPatch) -> None:
+    reads = fake_video(monkeypatch, 36_000, lambda n: n < 3)
+    assert list(engine.video_frames(Path("a.mov"), 30)) == [0, 1, 2]
+    assert len(reads) <= 3 + 2 * engine.MIN_VIDEO_FRAMES
+
+
+def test_video_frames_reads_on_past_a_damaged_part(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_video(monkeypatch, 60, lambda n: not 18 <= n < 36)
+    got = list(engine.video_frames(Path("a.mov"), 30))
+    assert got[:18] == list(range(18))
+    assert got[-20:] == list(range(40, 60))
+
+
+def test_video_frames_skips_scattered_unreadable_frames_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_video(monkeypatch, 60, lambda n: n % 2 == 0)
+    assert list(engine.video_frames(Path("a.mov"), 30)) == list(range(0, 60, 2))
+
+
+def test_video_frames_says_when_nothing_could_be_read(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake_video(monkeypatch, 10, lambda n: False)
+    assert list(engine.video_frames(Path("a.mov"), 30)) == []
+    assert "no frame of a.mov could be read" in caplog.text
+
+
+def test_a_video_decodes_one_frame_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    reads = fake_video(monkeypatch, 60, lambda n: True)
+    frames = engine._load_frames(Path("a.mov"), 30)
+    assert [next(frames), next(frames)] == [0, 1]
+    assert reads == [0, 1]
+
+
+def test_a_video_decodes_while_the_model_is_busy(monkeypatch: pytest.MonkeyPatch) -> None:
+    full, decoded = threading.Barrier(engine.MODEL_WORKERS + 1), threading.Event()
+
+    def load(path: Path, frame_every: float) -> Iterator[str]:
+        if path.suffix == ".mov":
+            full.wait(5)  # the photos hold every turn in the model
+            decoded.set()
+        yield path.suffix
+
+    class Busy:
+        def best_score(self, frames) -> tuple[float, int, int]:
+            for kind in frames:
+                if kind == ".jpg":
+                    full.wait(5)
+                    assert decoded.wait(5)
+            return (1.0, 1, 0)
+
+    monkeypatch.setattr(engine, "_load_frames", load)
+    paths = [Path(f"{i}.jpg") for i in range(engine.MODEL_WORKERS)] + [Path("a.mov")]
+    assert len(list(engine.scan(Busy(), paths))) == len(paths)
 
 
 def test_scan_closed_early_releases_its_workers(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -290,14 +430,14 @@ from vaquero import engine
 
 class M:
     def best_score(self, frames):
-        return (1.0, 0, 0)
+        return (1.0, len(list(frames)), 0)
 
 started = threading.Event()
 
-def stuck(path, video_samples):
+def stuck(path, frame_every):
     started.set()
     time.sleep(30)
-    return []
+    yield
 
 engine._load_frames = stuck
 list(engine.scan(M(), [Path("a.mov")], cancelled=started.is_set))

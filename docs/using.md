@@ -33,7 +33,7 @@ With **Videos: Trim to the person** on, **Round up** also cuts each matched MOV,
 | Model | `buffalo_l` | Installed model pack |
 | Scan subfolders | off | Also scan subfolders; hidden folders and the destination are skipped, and matches land flat in the destination |
 | Include videos | on | Also scan videos |
-| Frames | `10` | Frames sampled per video, spread evenly through it; more catch a person who appears briefly, and take longer |
+| Check a frame every | `30 s` | Time between the frames checked in a video, 5 to 600 seconds; at least 10 frames per video, spread evenly through it. A shorter interval catches a person who appears briefly, and takes longer |
 | Match threshold | `0.35` | Minimum score to count as a match |
 
 Settings persist between launches.

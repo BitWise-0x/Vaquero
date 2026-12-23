@@ -9,6 +9,7 @@ import filecmp
 import hashlib
 import json
 import logging
+import math
 import os
 import platform
 import queue
@@ -18,6 +19,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, wait
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -42,7 +44,8 @@ IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"} | HEIF_
 VIDEO_EXTS = {".mov", ".mp4", ".m4v", ".avi", ".mkv"}
 DET_PREFIXES = ("det_", "scrfd")
 REC_PREFIXES = ("w600k", "glintr")
-DEFAULT_VIDEO_FRAMES = 10
+DEFAULT_FRAME_EVERY = 30  # seconds between the frames checked in a video
+MIN_VIDEO_FRAMES = 10  # checked in a video too short for that many at the interval
 COREML_MANIFEST = "manifest.json"
 DECODE_WORKERS = 4
 # large videos on a network share: more parallel streams than this thrash the disks behind it
@@ -434,18 +437,41 @@ def _read_heif(path: Path) -> np.ndarray | None:
     return cv2.cvtColor(px, cv2.COLOR_RGBA2BGR if px.shape[2] == 4 else cv2.COLOR_RGB2BGR)
 
 
-def video_frames(path: Path, samples: int = DEFAULT_VIDEO_FRAMES) -> Iterator[np.ndarray]:
+def _sample_count(frames: int, fps: float, every: float) -> int:
+    """How many frames to check in a video: one per every seconds, no fewer than MIN_VIDEO_FRAMES
+    and otherwise no more than it has."""
+    if not (math.isfinite(fps) and fps > 0):
+        return MIN_VIDEO_FRAMES
+    return max(MIN_VIDEO_FRAMES, min(frames, math.ceil(frames / fps / every)))
+
+
+def video_frames(path: Path, every: float = DEFAULT_FRAME_EVERY) -> Iterator[np.ndarray]:
+    """Frames spread evenly through the video, decoded one at a time as they are asked for."""
     cap = cv2.VideoCapture(str(path))
     try:
         total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
         if not cap.isOpened() or total <= 0:
             log.warning("unreadable video: %s", path, extra={"link": path, "link_text": str(path)})
             return
-        for i in range(samples):
+        samples = _sample_count(total, cap.get(cv2.CAP_PROP_FPS), every)
+        i, step, read, missed, skipped = 0, 1, 0, 0, False
+        while i < samples:
             cap.set(cv2.CAP_PROP_POS_FRAMES, int(total * (i + 0.5) / samples))
             ok, frame = cap.read()
             if ok:
+                step, missed, read = 1, 0, read + 1
                 yield frame
+            else:
+                missed += 1
+                # a damaged part, or a header claiming hours the file lacks: look for more in a few places further on
+                if missed == MIN_VIDEO_FRAMES:
+                    step, skipped = max(1, math.ceil((samples - i) / MIN_VIDEO_FRAMES)), True
+            i += step
+        link = {"link": path, "link_text": path.name}
+        if not read:
+            log.warning("no frame of %s could be read", path.name, extra=link)
+        elif skipped:
+            log.warning("%s could be read only in part; the rest is not checked", path.name, extra=link)
     finally:
         cap.release()
 
@@ -541,21 +567,31 @@ def scan(
     matcher: FaceMatcher,
     paths: list[Path],
     cancelled: Callable[[], bool] = lambda: False,
-    video_samples: int = DEFAULT_VIDEO_FRAMES,
+    frame_every: float = DEFAULT_FRAME_EVERY,
     gone: Callable[[], bool] = lambda: False,
 ) -> Iterator[ScanResult]:
     """Score each file, in the order files finish: a long video does not hold back the files behind it. Images and
     videos each have a pool of their own that reads, decodes and scores ahead of the results, with at most
-    MODEL_WORKERS files in the model at once, so reading, decoding and the model overlap.
+    MODEL_WORKERS frames in the model at once, so reading, decoding and the model overlap. A video is scored frame
+    by frame as it decodes, never held whole.
 
     A file that fails is logged and skipped. When one fails and gone() says the folder itself has disappeared (a
     drive or share disconnected), raises SourceGone instead of failing every remaining file."""
     model = threading.Semaphore(MODEL_WORKERS)
+    ended = threading.Event()
+
+    def in_turn(frames: Iterator[np.ndarray]) -> Iterator[np.ndarray]:
+        # decodes outside the semaphore, and holds it while the matcher works on the frame it was handed
+        for frame in frames:
+            with model:
+                if ended.is_set():
+                    return
+                yield frame
 
     def score(path: Path) -> tuple[float, int, int]:
-        frames = _load_frames(path, video_samples)
-        with model:
-            return matcher.best_score(iter(frames))
+        # closed here, so a frame that fails in the matcher gives its turn back at once
+        with closing(_load_frames(path, frame_every)) as frames, closing(in_turn(frames)) as turns:
+            return matcher.best_score(turns)
 
     images, videos = _DaemonPool(DECODE_WORKERS), _DaemonPool(VIDEO_WORKERS)
     # (pool, files left, how many ahead): a lane runs one file past its workers so none waits for the next
@@ -589,16 +625,17 @@ def scan(
                     return
             fill()
     finally:
-        # drop queued work without waiting: a video mid-decode on a slow share finishes in the background
+        # drop queued work without waiting: a video mid-decode on a slow share stops at its next frame
+        ended.set()
         for pool in (images, videos):
             pool.shutdown()
 
 
-def _load_frames(path: Path, video_samples: int) -> list[np.ndarray]:
+def _load_frames(path: Path, frame_every: float) -> Iterator[np.ndarray]:
     if path.suffix.lower() in VIDEO_EXTS:
-        return list(video_frames(path, video_samples))
-    img = read_image(path)
-    return [img] if img is not None else []
+        yield from video_frames(path, frame_every)
+    elif (img := read_image(path)) is not None:
+        yield img
 
 
 class Conflict(StrEnum):

@@ -2,6 +2,20 @@
 
 <!-- version list -->
 
+## v0.36.0 (2026-12-23)
+
+### Bug Fixes
+
+- **scan**: Warn about weak reference photos and read on right after a damaged part of a video
+  ([`b23006b`](https://github.com/BitWise-0x/Vaquero/commit/b23006b66d2f3e7a3eca035e899539735f41551c))
+
+### Features
+
+- **trim**: Keep half a second around each scene, join close scenes, encode the audio and note it in
+  the log
+  ([`e439273`](https://github.com/BitWise-0x/Vaquero/commit/e43927388202d388ce2a001da2a1892dc42b1166))
+
+
 ## v0.35.0 (2026-12-23)
 
 ### Documentation

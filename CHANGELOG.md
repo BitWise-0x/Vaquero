@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.38.1 (2026-12-23)
+
+### Bug Fixes
+
+- **settings**: Dim switched-off settings, and scroll when the window is taller than the screen
+  ([`451a1cf`](https://github.com/BitWise-0x/Vaquero/commit/451a1cfc02a1cd877fd7b4e4a214affe336e0f05))
+
+
 ## v0.38.0 (2026-12-23)
 
 ### Features

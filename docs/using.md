@@ -63,7 +63,7 @@ Changing the threshold after a scan updates the matches without scanning again. 
 - Before a scan or a copy or move, the folders are checked: a disconnected drive, a missing folder, missing permissions or a share that does not answer is reported in the status line, and nothing starts.
 - While a large folder is listed, the status line counts the files found.
 - While a scan, copy, move, trim or download runs, the Mac does not go to sleep on its own.
-- **Cancel** stops a scan, copy or move after the current file. A cancelled scan keeps the results it reached, and its matches can still be copied or moved. A cancelled copy or move leaves every file either fully done and journaled or untouched. **Cancel** stops a trim at once and writes nothing.
+- **Cancel** stops a scan at once, and a copy or move after the current file. A cancelled scan keeps the results it reached, and its matches can still be copied or moved. A cancelled copy or move leaves every file either fully done and journaled or untouched. **Cancel** stops a trim at once and writes nothing.
 - A copy, or a move to another drive, writes each file under a hidden name, flushes it to disk and checks its size before it takes the real name. A full or unplugged drive never leaves a partial file or damages the file it would replace, and a move removes the original only after its copy is complete.
 - When the destination fills up, turns read-only or disappears, the copy or move stops and says why. Files already done stay done and journaled. Running the copy or move again picks up where it stopped: a copy skips the files it already copied, a move finds only what it had not moved yet.
 - While it runs, the status line and the menu bar menu show the time left once the pace is clear.
@@ -121,7 +121,7 @@ Vaquero shows in the Dock, in the menu bar, or both; choose in **Settings**. One
 | Check for updates when Vaquero opens | on | See [Install](install.md#updates) |
 | Trim: Video format | HEVC | HEVC for smaller files, H.264 for older devices and players; both at the encoder's highest quality |
 | Trim: Finding the person | Standard | How often the whole video is checked: a frame each second, every 2 seconds (Fast) or every half second (Thorough, about twice as long) |
-| Trim: Extra around each scene | None | Extra video kept before and after each stretch: half a second or one second |
+| Trim: Extra around each scene | Half a second | Extra video kept before and after each stretch: half a second, one second or none |
 | Keep the newest scan logs and reports | `50` | Older ones are removed when Vaquero opens |
 
 **Access** lists each chosen folder as macOS sees it: OK, needs your permission, drive not connected, not found or no permission, and whether Vaquero has Full Disk Access, with buttons to the matching privacy settings. **Files** shows where the logs, the face model and the undo journal live. **Check Face Model** compares the model files with their pinned checksums and downloads a damaged model again; **Reset Settings…** forgets the folders, options and window size.

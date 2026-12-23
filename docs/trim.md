@@ -47,7 +47,7 @@ The **Trim** section of the log shows the settings in use, one progress bar for 
 
 ## How long it takes
 
-Trim checks the whole video at the **Finding the person** rate, then six frames a second around each sighting. A video up to a minute long is checked at six a second throughout. An 86-minute 1080p video takes about 5 minutes on an M1 Max; writing the new video takes seconds. [How it works](how-it-works.md#trim) has the details.
+Trim checks the whole video at the **Finding the person** rate, then six frames a second around each sighting. A video up to a minute long is checked at six a second throughout. The more the person appears, the longer it takes: an 87-minute 1080p film with the person in about half of it takes about 15 minutes on an M1 Max. [How it works](how-it-works.md#trim) has the details.
 
 ## Limits
 

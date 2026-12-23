@@ -26,7 +26,7 @@ Everything runs on your Mac. No photo, face or log leaves it. The network is use
 
 Both models run on the Neural Engine and GPU through Core ML. Files are read and decoded on four threads and the models run on two, ahead of the file being reported: reading, decoding and recognition overlap. The recognizer is compiled for Core ML once and kept for later scans, which load it in under half a second.
 
-On an M1 Max, a scan of 12-megapixel JPEGs runs at about 40 photos a second. HEIC photos take longer to decode. Trimming an 86-minute 1080p HEVC video takes about 5 minutes, nearly all of it the coarse pass; the export of the kept stretches takes seconds.
+On an M1 Max, a scan of 12-megapixel JPEGs runs at about 40 photos a second. HEIC photos take longer to decode. Trimming an 87-minute 1080p film with the person in about half of it takes about 15 minutes; the fine pass and the export grow with how much the person appears.
 
 Folder listing reads each folder once, with no per-file lookups.
 

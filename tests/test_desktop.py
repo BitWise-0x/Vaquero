@@ -350,6 +350,31 @@ def test_matches_go_in_the_list_not_the_log(w: "ui.Window", tmp_path: Path, capl
     assert w.match_list.rowCount() == 1
 
 
+def test_refilling_the_matches_list_does_not_measure_every_row_per_cell(
+    w: "ui.Window", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The end of a scan, or a new threshold, refills the list: 530 matches once held the window for 25 s."""
+    measured: list[int] = []
+    size_hint = ui.MatchList.sizeHintForColumn
+    monkeypatch.setattr(
+        ui.MatchList, "sizeHintForColumn", lambda self, col: measured.append(col) or size_hint(self, col), raising=False
+    )
+    matches = [ui.ScanResult(tmp_path / f"{i}.jpg", "image", 0.4 + i / 1000, 1, 1) for i in range(60)]
+    matches_list = ui.MatchList()
+    matches_list.show()
+    for r in matches:
+        matches_list.add_match(r, 0.35, 1, tmp_path)
+    QApplication.processEvents()
+    measured.clear()
+    matches_list.show_matches(matches, 0.35, 1, tmp_path)
+    QApplication.processEvents()
+
+    assert 0 < len(measured) < len(matches)
+    assert [matches_list.item(row, 4).text() for row in (0, 59)] == ["59.jpg", "0.jpg"]
+    header = matches_list.horizontalHeader()
+    assert header.sectionResizeMode(0) == ui.QHeaderView.ResizeMode.ResizeToContents
+
+
 def test_right_click_on_a_match_offers_open_show_and_copy(w: "ui.Window", tmp_path: Path) -> None:
     from vaquero.engine import ScanResult
 

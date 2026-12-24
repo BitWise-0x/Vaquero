@@ -367,13 +367,15 @@ class MatchList(QTableWidget):
         self.verticalHeader().hide()
         self.setShowGrid(False)
         self.setWordWrap(False)
-        header = self.horizontalHeader()
-        for col in range(len(self.COLUMNS) - 1):
-            header.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
-        header.setStretchLastSection(True)
+        self._size_columns(QHeaderView.ResizeMode.ResizeToContents)
+        self.horizontalHeader().setStretchLastSection(True)
         self.setSortingEnabled(True)
         self.sortByColumn(1, Qt.SortOrder.DescendingOrder)
         self.itemDoubleClicked.connect(lambda item: self.open_requested.emit(self.url_at(item.row())))
+
+    def _size_columns(self, mode: QHeaderView.ResizeMode) -> None:
+        for col in range(len(self.COLUMNS) - 1):  # the last one stretches
+            self.horizontalHeader().setSectionResizeMode(col, mode)
 
     def url_at(self, row: int) -> QUrl:
         return QUrl.fromLocalFile(self.item(row, len(self.COLUMNS) - 1).data(PATH_ROLE))
@@ -381,9 +383,11 @@ class MatchList(QTableWidget):
     def show_matches(self, matches: list[ScanResult], threshold: float, refs: int, root: Path | None) -> None:
         sorting = self.horizontalHeader().sortIndicatorSection(), self.horizontalHeader().sortIndicatorOrder()
         self.setSortingEnabled(False)  # rows filled while sorting would move under the loop
+        self._size_columns(QHeaderView.ResizeMode.Fixed)  # sized to contents, every cell set measures all rows again
         self.setRowCount(len(matches))
         for row, r in enumerate(matches):
             self._fill(row, r, threshold, refs, root)
+        self._size_columns(QHeaderView.ResizeMode.ResizeToContents)
         self.setSortingEnabled(True)
         self.sortByColumn(*sorting)
 

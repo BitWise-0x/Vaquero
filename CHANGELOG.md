@@ -2,6 +2,22 @@
 
 <!-- version list -->
 
+## v0.38.2 (2026-12-24)
+
+### Bug Fixes
+
+- **ui**: Refill the Matches list without measuring every row per cell
+  ([`661398c`](https://github.com/BitWise-0x/Vaquero/commit/661398c166caba263de27989e20059981034431d))
+
+### Documentation
+
+- Say trim keeps whole shots in the README
+  ([`00b58b8`](https://github.com/BitWise-0x/Vaquero/commit/00b58b840b0e32a9d92736e260c5b5ddc3731da5))
+
+- Update the screenshots to 0.38.1
+  ([`4551fd7`](https://github.com/BitWise-0x/Vaquero/commit/4551fd73b73481f9254f892074ce052f3ebef135))
+
+
 ## v0.38.1 (2026-12-23)
 
 ### Bug Fixes

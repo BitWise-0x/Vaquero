@@ -76,7 +76,7 @@ codesign --verify --deep --strict "$app"
 ditto -c -k --keepParent "$app" dist/Vaquero-notarize.zip
 notarize dist/Vaquero-notarize.zip
 rm dist/Vaquero-notarize.zip
-xcrun stapler staple -q "$app"
+xcrun stapler staple "$app"
 
 # the drag-to-Applications disk image
 dmg="dist/Vaquero-$version-arm64.dmg"
@@ -89,16 +89,18 @@ rm -f "$dmg"
 rw=dist/Vaquero-rw.dmg
 mnt=dist/dmg-mnt
 rm -f "$rw"
-hdiutil create -quiet -volname "Vaquero $version" -srcfolder dist/dmg -fs HFS+ -format UDRW "$rw"
+# sized by hand: the size hdiutil works out leaves little room to spare
+size=$(($(du -sm dist/dmg | cut -f1) + 200))
+hdiutil create -volname "Vaquero $version" -srcfolder dist/dmg -size "${size}m" -fs HFS+ -format UDRW "$rw"
 mkdir -p "$mnt"
-hdiutil attach "$rw" -nobrowse -mountpoint "$mnt" -quiet
+hdiutil attach "$rw" -nobrowse -mountpoint "$mnt"
 SetFile -a C "$mnt"
 # a fresh volume can be held busy for a moment after mounting; once the flag is written a forced detach loses nothing
 sync
-hdiutil detach "$mnt" -quiet || { sleep 3; hdiutil detach "$mnt" -quiet; } || hdiutil detach "$mnt" -force -quiet
-hdiutil convert "$rw" -quiet -format UDZO -o "$dmg"
+hdiutil detach "$mnt" || { sleep 3; hdiutil detach "$mnt"; } || hdiutil detach "$mnt" -force
+hdiutil convert "$rw" -format UDZO -o "$dmg"
 codesign --force --timestamp --sign "$identity" "$dmg"
 notarize "$dmg"
-xcrun stapler staple -q "$dmg"
+xcrun stapler staple "$dmg"
 rm -rf build dist/dmg "$mnt" "$rw" dist/Vaquero Vaquero.spec
 echo "built: $(pwd)/dist/Vaquero.app and $(pwd)/$dmg ($version)"

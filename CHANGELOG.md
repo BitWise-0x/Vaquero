@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.40.1 (2026-12-25)
+
+### Bug Fixes
+
+- Correct the FFmpeg licenses in the third-party notices
+  ([`7a1bad8`](https://github.com/BitWise-0x/Vaquero/commit/7a1bad8de4b3ad4a34f51849528e08a3c69f52e2))
+
+
 ## v0.40.0 (2026-12-25)
 
 ### Documentation

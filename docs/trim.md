@@ -11,7 +11,7 @@ Trim keeps only the stretches of a matched video where the person is on screen. 
 
 1. Scan a folder with the person's reference photos, as in [Using Vaquero](using.md#a-scan-start-to-finish).
 2. Under **Output**, turn on **Videos: Trim to the person**.
-3. Click **Round up**. The matches are copied or moved, then each matched MOV, MP4 or M4V is trimmed, one after another.
+3. Click **Round up**. The matches are copied or moved, then each matched video is trimmed, one after another.
 
 The **Trim** section of the log shows the settings in use, one progress bar for all the videos, then each new video's name, how long it runs and how many stretches it kept. Click a name to open it. The status line ends with how many videos were trimmed.
 
@@ -37,6 +37,14 @@ The **Trim** section of the log shows the settings in use, one progress bar for 
 - A video the destination already had, or one the copy or move failed to place, is not trimmed.
 - While it is made, its parts are in a hidden `.vaquero-trim.partial` folder in the same place, which takes up to about twice the size of the finished video. The folder is removed when the trim ends, or by the next trim into that place if Vaquero was force quit.
 
+## Videos macOS cannot play
+
+MKV, most AVI, HEVC tagged `hev1`, AV1 and VP9 videos are trimmed from a temporary MP4 copy, made before the search in a hidden `.vaquero-copy.partial` folder in the destination and removed when the trim ends.
+
+- H.264 and HEVC pictures are copied unchanged, which takes seconds. Other formats, H.264 and HEVC in an AVI, and widescreen DVD pictures are encoded as HEVC at twice the original's bitrate or more.
+- AAC, AC-3, E-AC-3, ALAC and MP3 sound is copied; DTS, Opus, FLAC and the rest are encoded as AAC. Of several soundtracks, the default one is kept.
+- The copy takes about the size of the original, or two to three times that when the picture is encoded. A disk without the room for it is reported and the video is not trimmed.
+
 ## Settings
 
 **Vaquero > Settings**, or the gear at the top of the window, has a **Trim** section. Its **!** button opens this page.
@@ -59,5 +67,4 @@ Trim checks the whole video at the **Finding the person** rate, then six frames 
 
 - Trim uses the scan's reference photos and the current match threshold.
 - One video at a time, after the copy or move. A Round up that is cancelled or stopped trims nothing.
-- AVI and MKV videos are scanned and placed but not trimmed.
 - **Cancel** stops the trims; progress also shows in the status line and the menu bar.

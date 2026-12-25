@@ -20,6 +20,7 @@ from AVFoundation import (
     AVAssetReader,
     AVAssetReaderStatusCompleted,
     AVAssetReaderTrackOutput,
+    AVMediaTypeAudio,
     AVMediaTypeVideo,
     AVURLAsset,
     AVURLAssetPreferPreciseDurationAndTimingKey,
@@ -81,6 +82,26 @@ class Frames(Protocol):
         """Every few pixels of the grabbed frame, cheap to take from each one."""
 
     def close(self) -> None: ...
+
+
+def unplayable(path: Path) -> str:
+    """Why AVFoundation cannot read the video, picture and sound, from a frame in each quarter of it; "" when it can."""
+    try:
+        frames = HardwareFrames(path)
+    except Undecodable as e:
+        return str(e)
+    try:
+        length = float(CMTimeGetSeconds(frames.track.timeRange().duration))
+        for quarter in range(4):
+            if frames.seek(length * quarter / 4) is Landing.END and not quarter:
+                return "no frame in it"
+    except Undecodable as e:
+        return str(e)
+    finally:
+        frames.close()
+    with objc.autorelease_pool():
+        sounds = frames.asset.tracksWithMediaType_(AVMediaTypeAudio)
+        return "Cannot Decode its sound" if sounds and not sounds[0].isDecodable() else ""
 
 
 def open_asset(path: Path):

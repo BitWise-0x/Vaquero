@@ -33,7 +33,8 @@ def _libraries() -> None:
     check("HEIF support", bool(pi_heif.libheif_version()))
     import AVFoundation as AVF  # noqa: N814 (framework module)
 
-    from vaquero.video import HardwareFrames, Landing
+    from vaquero.convert import How, convert
+    from vaquero.video import HardwareFrames, Landing, unplayable
 
     with tempfile.TemporaryDirectory() as folder:
         clip = Path(folder) / "clip.mp4"
@@ -45,6 +46,12 @@ def _libraries() -> None:
         found = video.seek(0.5) is Landing.GOOD
         check("AVFoundation decodes video", found and abs(float(video.frame().mean()) - 200) < 10)
         video.close()
+        try:  # in a process of its own, as in a trim
+            convert(clip, clip.with_name("copy.mp4"), How.ENCODE, lambda _: None, lambda: False)
+            made = unplayable(clip.with_name("copy.mp4"))
+        except OSError as e:
+            made = str(e)
+        check(f"FFmpeg converts video{f' ({made})' if made else ''}", not made)
     check("HEVC export for Trim", AVF.AVAssetExportPresetHEVCHighestQuality in AVF.AVAssetExportSession.allExportPresets())
 
 

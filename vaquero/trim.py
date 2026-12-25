@@ -72,13 +72,21 @@ from CoreMedia import (
 )
 from Foundation import NSURL
 
-from vaquero.engine import FaceMatcher, _free_name
-from vaquero.video import Frames, HardwareFrames, Landing, SoftwareFrames, Undecodable, media_start, open_asset
+from vaquero.convert import ConvertCancelled, ConvertError, How, NoRoom, Picture, convert
+from vaquero.engine import VIDEO_EXTS, FaceMatcher, _free_name, space_reserve
+from vaquero.video import (
+    Frames,
+    HardwareFrames,
+    Landing,
+    SoftwareFrames,
+    Undecodable,
+    media_start,
+    open_asset,
+    unplayable,
+)
 
 log = logging.getLogger("vaquero")
 
-# AVFoundation reads these; .avi and .mkv are scanned but cannot be trimmed
-TRIM_EXTS = {".mov", ".mp4", ".m4v"}
 FINE_FPS = 6.0
 SHORT_VIDEO = 60.0  # videos up to this long get the fine pass throughout
 PAD = 0.08  # seconds kept on each side of a stretch, under one frame of slack at 6 fps
@@ -102,6 +110,8 @@ LANES = 3  # parts of a video searched, and stretches encoded, side by side; mor
 MIN_PART = 10.0  # seconds; a shorter part costs more to open than it saves
 ENDED_EARLY = 0.9  # decoding that stops before this share of the container's length is reported
 PARTIAL = ".vaquero-trim.partial"  # the export's working folder, in the destination
+COPY_PARTIAL = ".vaquero-copy.partial"  # beside it, for the copy of a video AVFoundation cannot read
+COPY_SHARE = 0.2  # share of the progress bar making that copy takes
 
 
 class Format(StrEnum):
@@ -154,7 +164,7 @@ class ExportStalled(OSError):
 
 
 def can_trim(path: Path) -> bool:
-    return path.suffix.lower() in TRIM_EXTS
+    return path.suffix.lower() in VIDEO_EXTS
 
 
 def trimmed_name(src: Path, person: str, folder: Path | None = None) -> Path:
@@ -648,10 +658,10 @@ def _drawn(comp):
     return drawn
 
 
-def _most_bytes(track, seconds: float, fmt: Format) -> int:
-    """The size that keeps a stretch of track to about its average bitrate, 0 when that is unknown."""
+def _most_bytes(track, seconds: float, fmt: Format, bitrate: int = 0) -> int:
+    """The size that keeps a stretch of track to about bitrate, its own average by default, 0 when that is unknown."""
     room = H264_ROOM if fmt is Format.H264 and not _is(track, Format.H264) else 1.0
-    return int(track.estimatedDataRate() / 8 * room * (seconds + KEYFRAME_ROOM))
+    return int((bitrate or track.estimatedDataRate()) / 8 * room * (seconds + KEYFRAME_ROOM))
 
 
 def _sound(asset, spans: list, lengths: list):
@@ -888,7 +898,8 @@ def _track(path: Path, media: str):
 
 
 def _write(
-    src: Path, keep: list[tuple[float, float]], work: Path, progress: Progress, cancelled: Cancelled, fmt: Format
+    src: Path, keep: list[tuple[float, float]], work: Path, progress: Progress, cancelled: Cancelled, fmt: Format,
+    original: Path, bitrate: int,
 ) -> Path:
     """Encode each stretch of src on its own, then the sound in one go, and join them without encoding again. macOS
     stalls a HEVC export of many cuts at random, and nearly every long one."""
@@ -912,7 +923,7 @@ def _write(
             _encode(
                 src.name, comp, PRESETS[fmt], pieces[i], lambda f: done.__setitem__(i, f),
                 lambda: stop.is_set() or cancelled(), drawn=_drawn(comp) if _is(videos[0], fmt) else None,
-                most_bytes=_most_bytes(videos[0], CMTimeGetSeconds(spans[i].duration), fmt),
+                most_bytes=_most_bytes(videos[0], CMTimeGetSeconds(spans[i].duration), fmt, bitrate),
             )
             done[i] = 1.0
 
@@ -936,17 +947,20 @@ def _write(
         _encode(src.name, heard, PRESETS[fmt], sound, joining(1), cancelled, mix=_audio_mix(heard))
     out = work / "joined.mp4"
     _encode(
-        src.name, _join(picture, sound), AVAssetExportPresetPassthrough, out, joining(2), cancelled, _metadata(asset),
+        src.name, _join(picture, sound), AVAssetExportPresetPassthrough, out, joining(2), cancelled,
+        _metadata(open_asset(original)) or _metadata(asset),
     )
     return out
 
 
 def export(
     src: Path, keep: list[tuple[float, float]], dst: Path, progress: Progress, cancelled: Cancelled,
-    fmt: Format = Format.HEVC,
+    fmt: Format = Format.HEVC, original: Path | None = None, bitrate: int = 0,
 ) -> Path:
     """Write the kept stretches of src, back to back, to dst with its audio, metadata and dates; the file appears
-    only when complete, numbered if dst was taken meanwhile. Returns where it went."""
+    only when complete, numbered if dst was taken meanwhile. Returns where it went. When src is a copy made to be
+    read, the metadata, dates and bitrate are those of the original."""
+    original = original or src
     if cancelled():
         raise TrimCancelled
     work = dst.with_name(PARTIAL)
@@ -957,19 +971,51 @@ def export(
     work.mkdir()
     try:
         with objc.autorelease_pool():
-            made = _write(src, keep, work, lambda f: progress(SCORE_SHARE + (1 - SCORE_SHARE) * f), cancelled, fmt)
+            made = _write(
+                src, keep, work, lambda f: progress(SCORE_SHARE + (1 - SCORE_SHARE) * f), cancelled, fmt, original, bitrate
+            )
         if dst.exists():  # something took the name while the export ran
             dst = _free_name(dst)
         os.replace(made, dst)
     finally:
         shutil.rmtree(work, ignore_errors=True)  # what a dropped share keeps, the next trim there removes
     try:
-        st = src.stat()
+        st = original.stat()
         os.utime(dst, (st.st_atime, st.st_mtime))
     except OSError as e:  # the video is written; only its dates are off
         log.warning("%s keeps today's date: %s", dst.name, e)
     progress(1.0)
     return dst
+
+
+def _playable(src: Path, why: str, work: Path, progress: Progress, cancelled: Cancelled) -> tuple[Path, Picture]:
+    """A copy of src in work that AVFoundation can read, encoded only when the picture cannot be copied as it is."""
+    log.info("%s: macOS cannot read it (%s), making a temporary copy", src.name, why)
+    copy, spare, began = work / f"{src.stem}.mp4", space_reserve(work), time.monotonic()
+    shown = 0.0
+
+    def report(f: float) -> None:  # encoding after a copy that failed never takes the bar back
+        nonlocal shown
+        shown = max(shown, f)
+        progress(shown)
+
+    for how in How:
+        copy.unlink(missing_ok=True)
+        try:
+            picture = convert(src, copy, how, report, cancelled, spare)
+            why = unplayable(copy)
+        except ConvertCancelled:
+            raise TrimCancelled from None
+        except NoRoom:
+            raise
+        except ConvertError as e:
+            why = str(e)
+        if not why:
+            log.info("%s: temporary copy %s in %.0f s", src.name, {How.COPY: "made", How.ENCODE: "encoded"}[how],
+                     time.monotonic() - began)
+            return copy, picture
+        log.debug("%s: %s failed (%s)", src.name, how, why)
+    raise OSError(f"{src.name} cannot be read: {why}")
 
 
 def trim_video(
@@ -983,16 +1029,29 @@ def trim_video(
     folder = options.folder or src.parent
     if not os.access(folder, os.W_OK | os.X_OK):
         raise PermissionError(f"no permission to add files to {folder}")
-    found = find_person(
-        matcher, src, threshold, progress, cancelled, COARSE_FPS[options.search], options.margin, options.whole_shot,
-        options.between,
-    )
-    if found.length < ENDED_EARLY * found.estimate:
-        log.warning(
-            "%s could be read only to %.0f s of its %.0f s; the rest is left out", src.name, found.length, found.estimate,
-            extra={"link": src, "link_text": src.name},
+    work = folder / COPY_PARTIAL
+    shutil.rmtree(work, ignore_errors=True)  # left by a force quit
+    source, original = src, Picture(0, 0.0)
+    try:
+        if why := unplayable(src):
+            work.mkdir()
+            whole = progress
+            source, original = _playable(src, why, work, lambda f: whole(COPY_SHARE * f), cancelled)
+            progress = lambda f: whole(COPY_SHARE + (1 - COPY_SHARE) * f)  # noqa: E731
+        found = find_person(
+            matcher, source, threshold, progress, cancelled, COARSE_FPS[options.search], options.margin,
+            options.whole_shot, options.between,
         )
-    if not found.stretches:
-        return None
-    dst = trimmed_name(src, person, options.folder)
-    return export(src, found.stretches, dst, progress, cancelled, options.format), found.stretches
+        estimate = max(found.estimate, original.length)
+        if found.length < ENDED_EARLY * estimate:
+            log.warning(
+                "%s could be read only to %.0f s of its %.0f s; the rest is left out", src.name, found.length,
+                estimate, extra={"link": src, "link_text": src.name},
+            )
+        if not found.stretches:
+            return None
+        dst = trimmed_name(src, person, options.folder)
+        dst = export(source, found.stretches, dst, progress, cancelled, options.format, src, original.bitrate)
+        return dst, found.stretches
+    finally:
+        shutil.rmtree(work, ignore_errors=True)

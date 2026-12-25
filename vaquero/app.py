@@ -222,7 +222,7 @@ briefly, and takes longer.</li>
 <ul>
 <li><span class="term">Move</span> or <span class="term">Copy</span>: what Round up does with the matches. Move takes
 them out of the scanned folder; Copy leaves the originals where they are.</li>
-<li><span class="term">Trim to the person</span>: Round up also cuts each matched MOV, MP4 or M4V down to the
+<li><span class="term">Trim to the person</span>: Round up also cuts each matched video down to the
 scenes with the person, saved beside the moved or copied video. See <b>Trim</b> below.</li>
 <li><span class="term">Name exists</span>: what happens when the destination already has a file with the same name.
 <i>Keep both</i> adds the new file with a number (<code>IMG_1 2.png</code>); a file already there byte for byte
@@ -241,7 +241,7 @@ it after the current file. A model or update download picks up where it stopped 
 </ul>
 
 <h3>Trim</h3>
-<p>With <b>Trim to the person</b> on, Round up places the matches, then trims each matched MOV, MP4 or M4V it placed,
+<p>With <b>Trim to the person</b> on, Round up places the matches, then trims each matched video it placed,
 one after another: the video is cut down to the stretches where the person is on screen, with frames that show them
 alongside others kept. The new video is saved beside the placed one in the destination as
 <code>name.&lt;reference folder&gt;.mp4</code>, at about the original's bitrate; the placed video is left
@@ -249,7 +249,7 @@ as it is, and the new video keeps its capture date. Trim uses the scan's referen
 threshold. By default it looks at one frame a second through the whole video, then six a second where they come and go,
 so a long video takes a few minutes. A face turned sideways next to
 a match is kept too, and a stretch ends where the camera cuts away. Cancel stops the pass, and the video being
-trimmed gets nothing written.
+trimmed gets nothing written. A video macOS cannot play is trimmed from a temporary copy, removed when the trim ends.
 <b>Vaquero &gt; Settings</b> sets the format (HEVC or H.264), how often the whole video is checked and how much of each
 scene is kept: by default the person's shots from cut to cut, also while their face is out of view, up to ten seconds
 either side of a match. Undo leaves trimmed videos in place. <a href="{trim_url}">More on the website</a>, with screenshots.</p>
@@ -1121,7 +1121,7 @@ class Window(QMainWindow):
         out_form.addRow("Matches", transfer_row)
         out_form.addRow("Name exists", self.conflict)
         self.trim_videos = QCheckBox("Trim to the person")
-        self.trim_videos.setToolTip("Round up cuts each matched MOV, MP4 or M4V down to the scenes with the person, saved beside it")
+        self.trim_videos.setToolTip("Round up cuts each matched video down to the scenes with the person, saved beside it")
         self.trim_videos.setChecked(self.settings.value("trim_on_round_up", False, type=bool))
         self.trim_videos.toggled.connect(lambda on: self.settings.setValue("trim_on_round_up", on))
         out_form.addRow("Videos", self.trim_videos)

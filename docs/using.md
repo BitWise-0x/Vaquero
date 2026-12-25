@@ -19,7 +19,7 @@ Round up starts only when the destination can take the files and still keep 1 GB
 
 ## Trim a video
 
-With **Videos: Trim to the person** on, **Round up** also cuts each matched MOV, MP4 or M4V down to the scenes with the person, as a new video beside it in the destination. [Trim a video](trim.md) covers it in full.
+With **Videos: Trim to the person** on, **Round up** also cuts each matched video down to the scenes with the person, as a new video beside it in the destination. [Trim a video](trim.md) covers it in full.
 
 ## Options
 

@@ -8,6 +8,7 @@ Vaquero is MIT licensed (see `LICENSE`). The app bundles the libraries below, ea
 | Qt 6 and PySide6 | LGPL-3.0 | https://www.qt.io/ · https://wiki.qt.io/Qt_for_Python |
 | ONNX Runtime | MIT | https://github.com/microsoft/onnxruntime |
 | OpenCV (opencv-python-headless) | Apache-2.0; its bundled FFmpeg is LGPL-2.1 | https://github.com/opencv/opencv-python |
+| PyAV | BSD-3-Clause; its bundled FFmpeg is LGPL-3.0, and the x264 and x265 beside it GPL-2.0 | https://github.com/PyAV-Org/PyAV |
 | NumPy | BSD-3-Clause | https://numpy.org/ |
 | pi-heif | BSD-3-Clause | https://github.com/bigcat88/pillow_heif |
 | libheif | LGPL-3.0 | https://github.com/strukturag/libheif |

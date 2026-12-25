@@ -15,6 +15,7 @@ import pytest
 from Foundation import NSURL
 
 from vaquero import trim, video
+from vaquero.engine import VIDEO_EXTS
 from vaquero.trim import (
     ExportStalled,
     Format,
@@ -348,9 +349,9 @@ def test_trimmed_name_sits_beside_the_source_or_in_the_folder_and_never_overwrit
     assert trimmed_name(src, "Anna", tmp_path / "out") == tmp_path / "out" / "clip.Anna.mp4"
 
 
-def test_only_formats_apple_reads_can_be_trimmed() -> None:
-    assert can_trim(Path("a.MOV")) and can_trim(Path("a.mp4")) and can_trim(Path("a.m4v"))
-    assert not can_trim(Path("a.mkv")) and not can_trim(Path("a.avi"))
+def test_every_video_a_scan_reads_can_be_trimmed() -> None:
+    assert all(can_trim(Path(f"a{ext}")) for ext in VIDEO_EXTS) and can_trim(Path("a.MOV"))
+    assert not can_trim(Path("a.jpg"))
 
 
 # searching

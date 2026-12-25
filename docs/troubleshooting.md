@@ -18,7 +18,7 @@ description: Fixes for the common problems.
 | A drive or share disconnects during a scan | The scan stops, says which folder went away, and keeps every file it scanned before that. |
 | `the drive ... is not connected` | A saved folder is on a drive or share that is not mounted. Connect it, then click **Scan** or **Round up**. |
 | `No permission to use ...` | The folder's own permissions deny access. Fix them in Finder > Get Info > Sharing & Permissions. |
-| A matched video was not trimmed | Only MOV, MP4 and M4V videos are trimmed. AVI and MKV are scanned and placed but not trimmed. See [Trim a video](trim.md#limits). |
+| A matched video was not trimmed | The log names the reason. A video macOS cannot play needs room in the destination for a [temporary copy](trim.md#videos-macos-cannot-play). |
 | A trimmed video freezes or goes silent in VLC after skipping ahead | It was made with Vaquero 0.39.1 or earlier. Update Vaquero, then trim the original again. |
 | `no frame of ... shows ...` | Nothing was written. The person is too small, turned away or not in the video; lower the threshold, or pick **Thorough** under **Finding the person** in **Settings**. |
 | `no permission to add files to ...` | The destination cannot be written. Pick another destination. |

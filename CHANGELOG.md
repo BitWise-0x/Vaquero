@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.40.2 (2026-12-25)
+
+### Bug Fixes
+
+- **build**: Give the disk image room and show why a step fails
+  ([`de1c239`](https://github.com/BitWise-0x/Vaquero/commit/de1c2398d2136e88191c852d33470ef298bf4f9e))
+
+
 ## v0.40.1 (2026-12-25)
 
 ### Bug Fixes

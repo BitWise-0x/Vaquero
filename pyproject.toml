@@ -12,6 +12,7 @@ dependencies = [
     "pi-heif>=1.4",
     "pyobjc-framework-avfoundation>=13.1",
     "pyobjc-framework-coremedia>=13.1",
+    "pyobjc-framework-quartz>=13.1",
     "pyside6-essentials>=6.7",
 ]
 

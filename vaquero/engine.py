@@ -34,6 +34,7 @@ from onnxruntime.capi.onnxruntime_pybind11_state import Fail
 
 from vaquero import macos
 from vaquero.logs import duration, missing_volume, rate
+from vaquero.video import Stills
 
 log = logging.getLogger("vaquero")
 # CoreML partition warnings on every session are noise for users
@@ -50,6 +51,7 @@ COREML_MANIFEST = "manifest.json"
 DECODE_WORKERS = 4
 # large videos on a network share: more parallel streams than this thrash the disks behind it
 VIDEO_WORKERS = 2
+VIDEO_THREADS = 4  # FFmpeg keeps buffers for each: one per core takes twice the memory for a 4K video, no faster
 # two model runs in flight keep Core ML busy while the other thread aligns and scores
 MODEL_WORKERS = 2
 POLL_SECONDS = 0.25  # how often a scan waiting on slow files checks for cancel
@@ -458,17 +460,19 @@ def _sample_count(frames: int, fps: float, every: float) -> int:
 
 def video_frames(path: Path, every: float = DEFAULT_FRAME_EVERY) -> Iterator[np.ndarray]:
     """Frames spread evenly through the video, decoded one at a time as they are asked for."""
-    cap = cv2.VideoCapture(str(path))
+    threads = [cv2.CAP_PROP_N_THREADS, VIDEO_THREADS]
+    cap, stills = cv2.VideoCapture(str(path), cv2.CAP_ANY, threads), None
     try:
         total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
         if not cap.isOpened() or total <= 0:
             log.warning("unreadable video: %s", path, extra={"link": path, "link_text": str(path)})
             return
-        samples = _sample_count(total, cap.get(cv2.CAP_PROP_FPS), every)
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        samples, stills = _sample_count(total, fps, every), Stills(path, cap, fps)
         i, step, ahead, read, missed, skipped = 0, 1, 0, 0, 0, False
         while i < samples:
-            cap.set(cv2.CAP_PROP_POS_FRAMES, int(total * (i + 0.5) / samples))
-            ok, frame = cap.read()
+            frame = stills.read(int(total * (i + 0.5) / samples))
+            ok = frame is not None
             if ok and step > 1:  # readable again: back to just after the last unreadable frame
                 i, step, ahead, missed = i - step + 1, 1, i, 0
                 continue
@@ -487,6 +491,8 @@ def video_frames(path: Path, every: float = DEFAULT_FRAME_EVERY) -> Iterator[np.
         elif skipped:
             log.warning("%s could be read only in part; the unreadable parts were not checked", path.name, extra=link)
     finally:
+        if stills is not None:
+            stills.close()
         cap.release()
 
 

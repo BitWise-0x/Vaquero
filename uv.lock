@@ -384,6 +384,7 @@ dependencies = [
     { name = "pi-heif" },
     { name = "pyobjc-framework-avfoundation" },
     { name = "pyobjc-framework-coremedia" },
+    { name = "pyobjc-framework-quartz" },
     { name = "pyside6-essentials" },
 ]
 
@@ -401,6 +402,7 @@ requires-dist = [
     { name = "pi-heif", specifier = ">=1.4" },
     { name = "pyobjc-framework-avfoundation", specifier = ">=13.1" },
     { name = "pyobjc-framework-coremedia", specifier = ">=13.1" },
+    { name = "pyobjc-framework-quartz", specifier = ">=13.1" },
     { name = "pyside6-essentials", specifier = ">=6.7" },
 ]
 

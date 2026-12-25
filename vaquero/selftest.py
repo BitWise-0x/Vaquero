@@ -33,6 +33,18 @@ def _libraries() -> None:
     check("HEIF support", bool(pi_heif.libheif_version()))
     import AVFoundation as AVF  # noqa: N814 (framework module)
 
+    from vaquero.video import HardwareFrames, Landing
+
+    with tempfile.TemporaryDirectory() as folder:
+        clip = Path(folder) / "clip.mp4"
+        out = cv2.VideoWriter(str(clip), cv2.VideoWriter_fourcc(*"mp4v"), 10, (64, 64))
+        for _ in range(10):
+            out.write(np.full((64, 64, 3), 200, np.uint8))
+        out.release()
+        video = HardwareFrames(clip)
+        found = video.seek(0.5) is Landing.GOOD
+        check("AVFoundation decodes video", found and abs(float(video.frame().mean()) - 200) < 10)
+        video.close()
     check("HEVC export for Trim", AVF.AVAssetExportPresetHEVCHighestQuality in AVF.AVAssetExportSession.allExportPresets())
 
 

@@ -332,7 +332,7 @@ def fake_video(monkeypatch: pytest.MonkeyPatch, samples: int, readable: Callable
     reads: list[int] = []
 
     class Capture:
-        def __init__(self, path: str) -> None:
+        def __init__(self, path: str, *_: object) -> None:
             self.at = 0
 
         def isOpened(self) -> bool:

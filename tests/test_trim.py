@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 from Foundation import NSURL
 
-from vaquero import trim
+from vaquero import trim, video
 from vaquero.trim import (
     ExportStalled,
     Format,
@@ -92,6 +92,19 @@ class Recounted:
 def face(score: float, x: float = 0.0, who: int = 0) -> trim.Look:
     """A face 100 px wide at x; faces of the same who look alike whatever they score."""
     return trim.Look(score, np.array([x, 0.0, x + 100, 100]), np.eye(4)[who])
+
+
+@pytest.fixture
+def no_hardware(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(_: Path) -> None:
+        raise video.Undecodable("no decoder for it")
+
+    monkeypatch.setattr(trim, "HardwareFrames", refuse)
+
+
+@pytest.fixture(params=[video.HardwareFrames, video.SoftwareFrames])
+def decoder(request: pytest.FixtureRequest) -> type:
+    return request.param
 
 
 @pytest.fixture
@@ -175,7 +188,7 @@ def test_a_small_change_is_a_cut_only_in_a_still_picture(change: float, around: 
     assert trim.find_cuts([(k / 24, c) for k, c in enumerate(changes)]) == ([5 / 24] if is_cut else [])
 
 
-def test_a_cut_on_the_first_frame_of_a_part_is_found(tmp_path: Path) -> None:
+def test_a_cut_on_the_first_frame_of_a_part_is_found(tmp_path: Path, decoder: type) -> None:
     path = tmp_path / "parts.mp4"
     starts = [a for a, _ in trim._parts(60.0, 1.0)]
     assert len(starts) > 2
@@ -184,13 +197,13 @@ def test_a_cut_on_the_first_frame_of_a_part_is_found(tmp_path: Path) -> None:
         out.write(np.full((64, 64, 3), 220 if sum(k / 12 >= a for a in starts) % 2 else 20, np.uint8))
     out.release()
 
-    cuts = trim._sweep(path, 60.0, 1.0, lambda *_: False, lambda: False, lambda _: None)[3]
+    cuts = trim._sweep(path, 60.0, 1.0, lambda *_: False, lambda: False, lambda _: None, decoder)[3]
 
     assert cuts == pytest.approx(starts[1:], abs=1e-3)
 
 
 @pytest.mark.parametrize("first", [959, 960, 961])
-def test_a_cut_beside_a_boundary_between_parts_is_found(tmp_path: Path, first: int) -> None:
+def test_a_cut_beside_a_boundary_between_parts_is_found(tmp_path: Path, decoder: type, first: int) -> None:
     fps = 30000 / 1001  # frame 959 is 1.4 ms before the part that starts at 32 s
     path = tmp_path / "ntsc.mp4"
     out = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (64, 64))
@@ -199,7 +212,7 @@ def test_a_cut_beside_a_boundary_between_parts_is_found(tmp_path: Path, first: i
     out.release()
     assert 32.0 in [a for a, _ in trim._parts(2900 / fps, 1.0)]
 
-    cuts = trim._sweep(path, 2900 / fps, 1.0, lambda *_: False, lambda: False, lambda _: None)[3]
+    cuts = trim._sweep(path, 2900 / fps, 1.0, lambda *_: False, lambda: False, lambda _: None, decoder)[3]
 
     assert cuts == [pytest.approx(first / fps, abs=1e-3)]
 
@@ -471,9 +484,9 @@ def test_a_file_that_is_not_a_video_is_an_error(tmp_path: Path) -> None:
 
 
 def test_a_part_whose_seek_lands_late_is_not_missed(
-    tmp_path: Path, bright_is_the_person: None, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, bright_is_the_person: None, no_hardware: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    video = make_video(tmp_path / "vfr.mp4", 120, 6, (61.0, 75.0))
+    path = make_video(tmp_path / "vfr.mp4", 120, 6, (61.0, 75.0))
 
     class Late(Recounted):
         """Every seek but one to the start lands at 85 s, as in some variable frame rate videos."""
@@ -486,9 +499,9 @@ def test_a_part_whose_seek_lands_late_is_not_missed(
     monkeypatch.setattr(trim.cv2, "VideoCapture", Late)
     shown: list[float] = []
 
-    found = find_person(None, video, 0.35, shown.append, lambda: False, margin=0.5)  # type: ignore[arg-type]
+    found = find_person(None, path, 0.35, shown.append, lambda: False, margin=0.5)  # type: ignore[arg-type]
 
-    assert trim._seek(Late(str(video)), 60.0) is trim.Landing.LATE
+    assert video.SoftwareFrames(path).seek(60.0) is video.Landing.LATE
     assert len(found.stretches) == 1
     start, end = found.stretches[0]
     assert 60.2 <= start <= 61.01 and 74.99 <= end <= 75.9
@@ -496,7 +509,7 @@ def test_a_part_whose_seek_lands_late_is_not_missed(
 
 
 def test_a_video_damaged_in_the_middle_keeps_only_what_comes_before(
-    tmp_path: Path, bright_is_the_person: None, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, bright_is_the_person: None, no_hardware: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     video = make_video(tmp_path / "hole.mp4", 120, 6, (10.0, 100.0))
 

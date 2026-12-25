@@ -15,7 +15,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import FIRST_EXCEPTION, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
-from enum import Enum, StrEnum, auto
+from enum import StrEnum
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -39,7 +39,6 @@ from AVFoundation import (
     AVMutableAudioMixInputParameters,
     AVMutableComposition,
     AVURLAsset,
-    AVURLAssetPreferPreciseDurationAndTimingKey,
 )
 from CoreMedia import (
     CMTimeAdd,
@@ -53,6 +52,7 @@ from CoreMedia import (
 from Foundation import NSURL
 
 from vaquero.engine import FaceMatcher, _free_name
+from vaquero.video import Frames, HardwareFrames, Landing, SoftwareFrames, Undecodable, media_start, open_asset
 
 log = logging.getLogger("vaquero")
 
@@ -75,7 +75,6 @@ SAME_PLACE = 0.3  # a followed face overlaps its box in the sample before by thi
 SAME_FACE = 0.5  # and is this similar to it
 SCORE_SHARE = 0.5  # share of the progress bar the face passes take; the export takes the rest
 JOIN_SHARE = 0.1  # share of the export its last steps, the sound and the join, take
-SEEK_SLACK = 0.05  # a seek landing later than this past its target is retried from earlier
 STALL_SECONDS = 60.0  # an export whose progress and file both stay still this long is restarted
 EXPORT_TRIES = 4
 LANES = 3  # parts of a video searched, and stretches encoded, side by side; more only compete for the same processors
@@ -179,9 +178,8 @@ def find_cuts(changes: list[tuple[float, float]]) -> list[float]:
     return cuts
 
 
-def _thumbnail(frame) -> np.ndarray:
-    skip = max(1, min(frame.shape[:2]) // 144)
-    return cv2.resize(frame[::skip, ::skip], (64, 36), interpolation=cv2.INTER_AREA).astype(np.int16)
+def _thumbnail(small: np.ndarray) -> np.ndarray:
+    return cv2.resize(small, (64, 36), interpolation=cv2.INTER_AREA).astype(np.int16)
 
 
 def gaps(kept: list[tuple[float, float]], end: float, reach: float, whole: float) -> list[tuple[float, float]]:
@@ -294,27 +292,6 @@ def turned(seen: dict[float, list[Look]], threshold: float, cuts: list[float]) -
     return sorted(out)
 
 
-class Landing(Enum):
-    GOOD = auto()
-    LATE = auto()  # past start: frames in between are missed
-    END = auto()  # no frame there
-
-
-def _seek(cap: cv2.VideoCapture, start: float) -> Landing:
-    """Grab the frame at or just before start. A seek in variable frame rate video can land seconds late; it is
-    retried from earlier by the overshoot, and the frames before start are skipped by the caller."""
-    target = start
-    for _ in range(3):
-        cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, target) * 1000)
-        if not cap.grab():
-            return Landing.END
-        landed = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
-        if landed <= start + SEEK_SLACK or target <= 0:
-            return Landing.GOOD
-        target -= landed - start + 0.5
-    return Landing.LATE
-
-
 class Sampled(NamedTuple):
     last: float  # the time of the last frame decoded
     checked: int  # frames handed to check
@@ -324,14 +301,14 @@ class Sampled(NamedTuple):
 
 
 def _sample(
-    cap: cv2.VideoCapture, start: float, end: float, fps: float, check: Callable[[float, Any], None],
+    video: Frames, start: float, end: float, fps: float, check: Callable[[float, Any], None],
     cancelled: Cancelled, watch: bool = False,
 ) -> Sampled:
     """Decode start..end in order and hand check every frame that falls on the fps grid; with watch, note how much
     every frame differs from the one before. Sequential decoding: seeking per sample would decode from the keyframe
     before each one, seconds of frames apart."""
     # every range seeks, from 0 too: the one before it left the decoder elsewhere
-    landing = _seek(cap, start)
+    landing = video.seek(start)
     grabbed, late = landing is not Landing.END, landing is Landing.LATE
     step = 1 / fps
     due = last = start
@@ -343,14 +320,14 @@ def _sample(
     while not cancelled():
         if grabbed:  # the seek's frame comes first
             grabbed = False
-        elif not cap.grab():
+        elif not video.grab():
             return Sampled(last, checked, True, late, changes)
-        t = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
+        t = video.time
         if t > end:
             if before is not None:  # the next range's first frame, which has none before it there
-                ok, frame = cap.retrieve()
-                if ok:
-                    changes.append((t, float(np.abs(_thumbnail(frame) - before).mean())))
+                small = video.small()
+                if small is not None:
+                    changes.append((t, float(np.abs(_thumbnail(small) - before).mean())))
             return Sampled(last, checked, False, late, changes)
         if t + 1e-3 < start:  # a seek lands at or before its target
             continue
@@ -358,15 +335,14 @@ def _sample(
         sample = t + 1e-3 >= due
         if not sample and not watch:
             continue
-        ok, frame = cap.retrieve()
-        if ok and watch:
-            now = _thumbnail(frame)
+        if watch and (small := video.small()) is not None:
+            now = _thumbnail(small)
             if before is not None:
                 changes.append((t, float(np.abs(now - before).mean())))
             before = now
         if not sample:
             continue
-        if ok:
+        if (frame := video.frame()) is not None:
             check(t, frame)
             checked += 1
         due += step * max(1, int((t - due) / step) + 1)
@@ -389,7 +365,7 @@ def _finish(jobs: list[Future], stop: threading.Event, tick: Callable[[], None])
 
 def _sample_all(
     path: Path, length: float, ranges: list[tuple[float, float]], fps: float, check: Callable[[float, Any], None],
-    cancelled: Cancelled, progress: Progress, watch: bool = False,
+    cancelled: Cancelled, progress: Progress, decoder: Callable[[Path], Frames], watch: bool = False,
 ) -> list[Sampled]:
     """_sample over each range, LANES at a time, each lane with a decoder of its own; check is called from the lanes'
     threads. progress gets the share of the ranges covered, from the calling thread."""
@@ -399,7 +375,7 @@ def _sample_all(
     lock, stop = threading.Lock(), threading.Event()
 
     def lane() -> None:
-        cap = cv2.VideoCapture(str(path))
+        video = decoder(path)
         try:
             while not stop.is_set():
                 with lock:
@@ -412,10 +388,10 @@ def _sample_all(
                     at[i] = t
 
                 a, b = ranges[i]
-                results[i] = _sample(cap, a, b, fps, seen, lambda: stop.is_set() or cancelled(), watch)
+                results[i] = _sample(video, a, b, fps, seen, lambda: stop.is_set() or cancelled(), watch)
                 at[i] = b
         finally:
-            cap.release()
+            video.close()
 
     ends = [b if math.isfinite(b) else max(a, length) for a, b in ranges]  # a range to the end, by the estimate
     total = sum(b - a for (a, _), b in zip(ranges, ends)) or 1.0
@@ -439,7 +415,7 @@ def _parts(length: float, fps: float) -> list[tuple[float, float]]:
 
 def _sweep(
     path: Path, length: float, fps: float, matches: Callable[[float, Any], bool], cancelled: Cancelled,
-    progress: Progress,
+    progress: Progress, decoder: Callable[[Path], Frames],
 ) -> tuple[list[float], float, int, list[float]]:
     """Check the whole video at fps: the times that match, the time of its last frame, how many frames were checked,
     and the times the camera cuts."""
@@ -451,7 +427,7 @@ def _sweep(
             if matches(t, frame):
                 hits.append(t)
 
-        return hits, _sample_all(path, length, parts, fps, check, cancelled, progress, watch=True)
+        return hits, _sample_all(path, length, parts, fps, check, cancelled, progress, decoder, watch=True)
 
     parts = _parts(length, fps)
     hits, got = attempt(parts)
@@ -509,6 +485,27 @@ def find_person(
 ) -> Found:
     """The stretches of the video at path where a face matches, or is the person's turned sideways; with whole_shot,
     the shots where one does, up to that many seconds either side of it."""
+    shown = 0.0
+
+    def report(f: float) -> None:  # a second attempt, or a pass that starts over, never takes the bar back
+        nonlocal shown
+        shown = max(shown, f)
+        progress(shown)
+
+    def search(decoder: Callable[[Path], Frames]) -> Found:
+        return _find(matcher, path, threshold, report, cancelled, coarse_fps, margin, whole_shot, between, decoder)
+
+    try:
+        return search(HardwareFrames)
+    except Undecodable as e:
+        log.info("%s: searching without hardware decoding (%s)", path.name, e)
+        return search(SoftwareFrames)
+
+
+def _find(
+    matcher: FaceMatcher, path: Path, threshold: float, report: Progress, cancelled: Cancelled, coarse_fps: float,
+    margin: float, whole_shot: float, between: bool, decoder: Callable[[Path], Frames],
+) -> Found:
     if whole_shot:
         margin = whole_shot
     cap = cv2.VideoCapture(str(path))
@@ -525,13 +522,6 @@ def find_person(
         raise OSError(f"cannot read the length of {path.name}")
     short = estimate <= SHORT_VIDEO
     base = SCORE_SHARE if short else SCORE_SHARE * 0.8
-    shown = 0.0
-
-    def report(f: float) -> None:  # a second attempt, or a pass that starts over, never takes the bar back
-        nonlocal shown
-        shown = max(shown, f)
-        progress(shown)
-
     seen: dict[float, list[Look]] = {}
 
     def matches(t: float, frame) -> bool:
@@ -539,7 +529,7 @@ def find_person(
         return any(f.score >= threshold for f in seen[t])
 
     hits, last, checked, cuts = _sweep(
-        path, estimate, FINE_FPS if short else coarse_fps, matches, cancelled, lambda f: report(base * f)
+        path, estimate, FINE_FPS if short else coarse_fps, matches, cancelled, lambda f: report(base * f), decoder
     )
     if not checked:
         raise OSError(f"no frame of {path.name} could be decoded")
@@ -565,7 +555,8 @@ def find_person(
 
         def fine(where: list[tuple[float, float]], look: Callable[[float, Any], None]) -> list[Sampled]:
             return _sample_all(
-                path, estimate, where, FINE_FPS, look, cancelled, lambda f: report(base + (SCORE_SHARE - base) * f)
+                path, estimate, where, FINE_FPS, look, cancelled, lambda f: report(base + (SCORE_SHARE - base) * f),
+                decoder,
             )
 
         missed = [r for r, s in zip(ranges, fine(ranges, check)) if s.late or (s.ended and not s.checked)]
@@ -575,21 +566,6 @@ def find_person(
         hits = hits + turned(seen, threshold, cuts)
     kept = stretches(hits, 1 / FINE_FPS, length, margin, cuts)
     return Found(bridge(kept, seen, cuts, between) if whole_shot else kept, length, estimate)
-
-
-def _media_start(track) -> float:
-    """Where a track's media begins on the asset's timeline, past any leading empty edit; OpenCV's frame times
-    count from there."""
-    for segment in track.segments():
-        if not segment.isEmpty():
-            return float(CMTimeGetSeconds(segment.timeMapping().target.start))
-    return 0.0
-
-
-def _asset(path: Path):
-    return AVURLAsset.URLAssetWithURL_options_(
-        NSURL.fileURLWithPath_(str(path)), {AVURLAssetPreferPreciseDurationAndTimingKey: True}
-    )
 
 
 def _insert(track, span, source, at) -> None:
@@ -604,7 +580,7 @@ def _picture(asset, stretch: tuple[float, float]):
     comp = AVMutableComposition.composition()
     track = comp.addMutableTrackWithMediaType_preferredTrackID_(AVMediaTypeVideo, kCMPersistentTrackID_Invalid)
     track.setPreferredTransform_(source.preferredTransform())  # portrait phone videos stay upright
-    start = CMTimeMakeWithSeconds(a + _media_start(source), 6000)
+    start = CMTimeMakeWithSeconds(a + media_start(source), 6000)
     _insert(track, CMTimeRangeMake(start, CMTimeMakeWithSeconds(b - a, 6000)), source, kCMTimeZero)
     return comp
 
@@ -617,7 +593,7 @@ def _sound(asset, keep: list[tuple[float, float]], lengths: list):
         return None
     comp = AVMutableComposition.composition()
     track = comp.addMutableTrackWithMediaType_preferredTrackID_(AVMediaTypeAudio, kCMPersistentTrackID_Invalid)
-    offset, at = _media_start(asset.tracksWithMediaType_(AVMediaTypeVideo)[0]), kCMTimeZero
+    offset, at = media_start(asset.tracksWithMediaType_(AVMediaTypeVideo)[0]), kCMTimeZero
     for (a, _), length in zip(keep, lengths, strict=True):
         _insert(track, CMTimeRangeMake(CMTimeMakeWithSeconds(a + offset, 6000), length), sources[0], at)
         at = CMTimeAdd(at, length)
@@ -735,7 +711,7 @@ def _join(pieces: list[Path], lengths: list, sound: Path | None):
 
 
 def _track(path: Path, media: str):
-    tracks = _asset(path).tracksWithMediaType_(media)
+    tracks = open_asset(path).tracksWithMediaType_(media)
     if not tracks:
         raise OSError(f"{path.name} was encoded without a track")
     return tracks[0]
@@ -746,12 +722,12 @@ def _write(
 ) -> Path:
     """Encode each stretch of src on its own, then the sound in one go, and join them without encoding again. macOS
     stalls a HEVC export of many cuts at random, and nearly every long one."""
-    asset = _asset(src)
+    asset = open_asset(src)
     videos = asset.tracksWithMediaType_(AVMediaTypeVideo)
     if not videos:
         raise OSError(f"no video track in {src.name}")
     # past the last frame there is nothing to encode
-    last = CMTimeGetSeconds(CMTimeRangeGetEnd(videos[0].timeRange())) - _media_start(videos[0])
+    last = CMTimeGetSeconds(CMTimeRangeGetEnd(videos[0].timeRange())) - media_start(videos[0])
     keep = [(a, min(b, last)) for a, b in keep if a < last]
     if not keep:
         raise OSError(f"nothing of {src.name} is left to keep")
@@ -762,7 +738,7 @@ def _write(
     def encode(i: int) -> None:
         with objc.autorelease_pool():
             _encode(
-                src.name, _picture(_asset(src), keep[i]), PRESETS[fmt], pieces[i], lambda f: done.__setitem__(i, f),
+                src.name, _picture(open_asset(src), keep[i]), PRESETS[fmt], pieces[i], lambda f: done.__setitem__(i, f),
                 lambda: stop.is_set() or cancelled(),
             )
             done[i] = 1.0

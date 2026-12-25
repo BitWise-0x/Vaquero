@@ -29,6 +29,8 @@ Both models run on the Neural Engine and GPU through Core ML. Files are read and
 
 On an M1 Max, a scan of 12-megapixel JPEGs runs at about 40 photos a second. HEIC photos take longer to decode. Trimming an 88-minute 720p film with the person in half of it takes under eight minutes, and higher resolutions take longer; the fine pass and the export grow with how much the person appears.
 
+Videos are decoded by the Mac's media engine. MKV videos, most AVI videos and any other the engine cannot read are decoded on the processor.
+
 Folder listing reads each folder once, with no per-file lookups.
 
 ## The face model

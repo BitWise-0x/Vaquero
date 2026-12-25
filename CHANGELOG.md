@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.40.4 (2026-12-25)
+
+### Bug Fixes
+
+- **trim**: Stop a whole shot at a fade
+  ([`2d8a972`](https://github.com/BitWise-0x/Vaquero/commit/2d8a9728d9ba64ecedb2c7d03674bb331e6892d9))
+
+
 ## v0.40.3 (2026-12-25)
 
 ### Bug Fixes

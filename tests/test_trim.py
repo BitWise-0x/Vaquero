@@ -47,6 +47,12 @@ def ffmpeg(*args: str) -> None:
     subprocess.run(["ffmpeg", "-v", "error", "-y", *args], check=True)
 
 
+def probe(path: Path, entry: str) -> list[float]:
+    """One number for each packet of the video track."""
+    cmd = ["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", entry, "-of", "csv=p=0", str(path)]
+    return [float(line.strip(",")) for line in subprocess.check_output(cmd, text=True).split()]
+
+
 def frames(path: Path) -> list[np.ndarray]:
     cap = REAL_CAPTURE(str(path))
     out = []
@@ -1021,3 +1027,140 @@ class SlowCancelSession(StuckSession):
 def test_a_user_cancel_that_outlasts_the_stall_reads_as_a_cancel() -> None:
     with pytest.raises(TrimCancelled):
         trim._await(SlowCancelSession(), lambda _: None, lambda: True, stall=0.5)
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("fmt", trim.Format)
+@pytest.mark.parametrize(("codec", "rate"), [("libx264", "24000/1001"), ("hevc_videotoolbox", "30")])
+def test_the_trimmed_video_is_one_edit_of_whole_frames(tmp_path: Path, codec: str, rate: str, fmt: trim.Format) -> None:
+    """VLC shows no picture from a second edit on. Each cut once left one when the video was already in the chosen
+    format, and some did when a part ended in a sliver of a frame."""
+    src = tmp_path / "src.mp4"
+    ffmpeg("-f", "lavfi", "-i", f"testsrc2=s=320x240:r={rate}:d=40", "-pix_fmt", "yuv420p", "-c:v", codec, "-tag:v",
+           "hvc1" if "hevc" in codec else "avc1", str(src))
+    keep = [(k * 2 + 0.013 * k, k * 2 + 0.9 + 0.017 * k) for k in range(18)]
+
+    dst = export(src, keep, tmp_path / "out.mp4", lambda _: None, lambda: False, fmt)
+
+    asset = AVF.AVURLAsset.URLAssetWithURL_options_(NSURL.fileURLWithPath_(str(dst)), None)
+    (track,) = asset.tracksWithMediaType_(AVF.AVMediaTypeVideo)
+    assert len(track.segments()) == 1
+    shown = np.sort(probe(dst, "packet=pts_time"))
+    fps = 30 if rate == "30" else 24000 / 1001
+    assert np.diff(shown) == pytest.approx(1 / fps, abs=2e-4)
+    assert trim.CMTimeGetSeconds(track.timeRange().duration) == pytest.approx(len(shown) / fps, abs=0.01)
+
+
+@needs_ffmpeg
+def test_a_portrait_video_already_in_the_chosen_format_stays_upright_and_whole(tmp_path: Path) -> None:
+    flat, src = tmp_path / "flat.mp4", tmp_path / "src.mp4"
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=4", "-c:v", "hevc_videotoolbox", "-tag:v", "hvc1", str(flat))
+    ffmpeg("-display_rotation", "90", "-i", str(flat), "-c", "copy", str(src))
+
+    dst = export(src, [(0.0, 1.0), (2.0, 3.0)], tmp_path / "out.mp4", lambda _: None, lambda: False)
+
+    before, after = frames(src)[0].astype(int), frames(dst)[0].astype(int)
+    assert before.shape == after.shape == (320, 240, 3)
+    assert np.abs(before - after).mean() < 12
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("fmt", trim.Format)
+def test_the_trimmed_video_keeps_to_the_source_bitrate(tmp_path: Path, fmt: trim.Format) -> None:
+    src = tmp_path / "src.mp4"
+    ffmpeg(
+        "-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=20,noise=alls=12:allf=t", "-pix_fmt", "yuv420p", "-b:v", "1500k",
+        "-maxrate", "1500k", "-bufsize", "3000k", str(src),
+    )
+
+    dst = export(src, [(2.0, 9.0), (11.0, 18.0)], tmp_path / "out.mp4", lambda _: None, lambda: False, fmt)
+
+    assert len(probe(dst, "packet=duration_time")) == 14 * 30
+    assert dst.stat().st_size / 14 <= 1.3 * src.stat().st_size / 20
+
+
+def test_a_join_waits_while_its_file_grows_and_gives_up_when_it_stops(tmp_path: Path) -> None:
+    out = tmp_path / "out.mp4"
+    grows = iter(range(1, 60))
+
+    def ready() -> bool:
+        size = next(grows, None)
+        if size is not None:
+            out.write_bytes(b"x" * size)
+        return size is None
+
+    trim._until(ready, lambda: False, out, stall=0.05)
+    with pytest.raises(OSError, match="stopped moving"):
+        trim._until(lambda: False, lambda: False, out, stall=0.05)
+    with pytest.raises(TrimCancelled):
+        trim._until(lambda: False, lambda: True, out)
+
+
+def test_a_join_can_be_cancelled(tmp_path: Path) -> None:
+    piece = make_video(tmp_path / "piece.mp4", 2, 30, (0.0, 2.0))
+
+    trim._chain([piece, piece], tmp_path / "whole.mp4", lambda _: None, lambda: False)
+    assert len(frames(tmp_path / "whole.mp4")) == 120
+
+    checks: list[int] = []
+    real = trim._until
+
+    def busy(_ready, cancelled, out: Path) -> None:  # a writer that is never ready
+        checks.append(1)
+        real(lambda: False, cancelled, out)
+
+    with pytest.MonkeyPatch.context() as patch, pytest.raises(TrimCancelled):
+        patch.setattr(trim, "_until", busy)
+        trim._chain([piece], tmp_path / "stopped.mp4", lambda _: None, lambda: True)
+    assert checks and not (tmp_path / "stopped.mp4").exists()
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("keep", [[(0.0, 0.02), (1.0, 5.0)], [(1.0, 5.0), (6.0, 6.02), (7.0, 9.0)]])
+def test_stretches_whose_frames_are_reordered_differently_join(tmp_path: Path, keep: list[tuple[float, float]]) -> None:
+    """A stretch of a frame or two is encoded without frames out of order, a longer one with them."""
+    src = tmp_path / "src.mp4"
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=10", "-pix_fmt", "yuv420p", str(src))
+
+    dst = export(src, keep, tmp_path / "out.mp4", lambda _: None, lambda: False, Format.H264)
+
+    decoded = probe(dst, "packet=dts_time")
+    assert decoded == sorted(set(decoded))
+    assert np.diff(np.sort(probe(dst, "packet=pts_time"))) == pytest.approx(1 / 30, abs=2e-4)
+    assert len(decoded) == sum(max(1, round((b - a) * 30)) for a, b in keep)
+
+
+@needs_ffmpeg
+def test_a_video_whose_edit_opens_inside_a_frame_is_cut_from_its_start(tmp_path: Path) -> None:
+    whole, src = tmp_path / "whole.mp4", tmp_path / "src.mp4"
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=6", "-pix_fmt", "yuv420p", str(whole))
+    ffmpeg("-ss", "1.01", "-i", str(whole), "-c", "copy", str(src))
+
+    dst = export(src, [(0.0, 1.0), (2.0, 3.0)], tmp_path / "out.mp4", lambda _: None, lambda: False)
+
+    assert duration(dst) == pytest.approx(2.0, abs=0.1)
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize(
+    ("keep", "seconds"),
+    [([(0.0, 1.0), (2.9, 3.5)], 1.12), ([(4.9, 6.0)], 1.1), ([(3.5, 4.5), (6.0, 7.0)], 2.0)],
+)
+def test_a_stretch_may_end_or_start_in_a_gap_of_the_video(
+    tmp_path: Path, keep: list[tuple[float, float]], seconds: float
+) -> None:
+    """Encoded from another format, a stretch that runs into a gap ends with the last frame before it."""
+    whole, src = tmp_path / "whole.mp4", tmp_path / "src.mov"
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=8", "-pix_fmt", "yuv420p", str(whole))
+    movie, _ = AVF.AVMutableMovie.alloc().initWithURL_options_error_(NSURL.fileURLWithPath_(str(whole)), None, None)
+    gap = trim.CMTimeRangeMake(*(trim.CMTimeMakeWithSeconds(t, 600) for t in (3.015, 2.0)))
+    movie.tracksWithMediaType_(AVF.AVMediaTypeVideo)[0].insertEmptyTimeRange_(gap)
+    ok, err = movie.writeMovieHeaderToURL_fileType_options_error_(
+        NSURL.fileURLWithPath_(str(src)), AVF.AVFileTypeQuickTimeMovie, AVF.AVMovieWritingAddMovieHeaderToDestination, None
+    )
+    assert ok, err
+
+    dst = export(src, keep, tmp_path / "out.mp4", lambda _: None, lambda: False)
+
+    (track,) = trim.open_asset(dst).tracksWithMediaType_(AVF.AVMediaTypeVideo)
+    assert trim.CMTimeGetSeconds(track.timeRange().duration) == pytest.approx(seconds, abs=0.05)

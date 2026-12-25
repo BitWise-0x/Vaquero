@@ -1,11 +1,12 @@
 """Trim a video to the stretches where the reference person is on screen.
 
 A coarse pass scores frames spread through the whole video, a fine pass six a second where the person enters or
-leaves, and the kept stretches are exported with Apple's encoder at its highest quality, cut to within a frame."""
+leaves, and the kept stretches are exported with Apple's encoder at the original's bitrate, cut to whole frames."""
 
 from __future__ import annotations
 
 import bisect
+import functools
 import logging
 import math
 import os
@@ -31,6 +32,12 @@ from AVFoundation import (
     AVAssetExportSession,
     AVAssetExportSessionStatusCancelled,
     AVAssetExportSessionStatusCompleted,
+    AVAssetReader,
+    AVAssetReaderStatusCompleted,
+    AVAssetReaderTrackOutput,
+    AVAssetWriter,
+    AVAssetWriterInput,
+    AVAssetWriterStatusCompleted,
     AVFileTypeMPEG4,
     AVMediaTypeAudio,
     AVMediaTypeVideo,
@@ -38,16 +45,30 @@ from AVFoundation import (
     AVMutableAudioMix,
     AVMutableAudioMixInputParameters,
     AVMutableComposition,
+    AVMutableVideoComposition,
     AVURLAsset,
 )
 from CoreMedia import (
+    CMFormatDescriptionGetMediaSubType,
+    CMSampleBufferCreateCopyWithNewTiming,
+    CMSampleBufferGetDecodeTimeStamp,
+    CMSampleBufferGetDuration,
+    CMSampleBufferGetNumSamples,
+    CMSampleBufferGetPresentationTimeStamp,
     CMTimeAdd,
     CMTimeGetSeconds,
     CMTimeMakeWithSeconds,
+    CMTimeMaximum,
+    CMTimeMinimum,
+    CMTimeRangeFromTimeToTime,
     CMTimeRangeGetEnd,
     CMTimeRangeMake,
+    CMTimeSubtract,
     kCMPersistentTrackID_Invalid,
+    kCMTimeFlags_Valid,
     kCMTimeZero,
+    kCMVideoCodecType_H264,
+    kCMVideoCodecType_HEVC,
 )
 from Foundation import NSURL
 
@@ -95,6 +116,10 @@ class Search(StrEnum):
 
 
 PRESETS = {Format.HEVC: AVAssetExportPresetHEVCHighestQuality, Format.H264: AVAssetExportPresetHighestQuality}
+INSIDE = 1e-3  # seconds a stretch's ends are moved in to find its first and last frame, against rounding
+KEYFRAME_ROOM = 1.0  # seconds of the original's bitrate a stretch gets on top of its length: it opens with a whole picture
+H264_ROOM = 2.0  # H.264 takes about this many times the bits newer formats do for the same picture
+CODECS = {Format.HEVC: kCMVideoCodecType_HEVC, Format.H264: kCMVideoCodecType_H264}
 COARSE_FPS = {Search.FAST: 0.5, Search.STANDARD: 1.0, Search.THOROUGH: 2.0}
 
 
@@ -574,28 +599,72 @@ def _insert(track, span, source, at) -> None:
         raise OSError(f"cannot cut the video: {err.localizedDescription() if err else 'unknown error'}")
 
 
-def _picture(asset, stretch: tuple[float, float]):
-    """One stretch of the asset's video. Subtitle and data tracks do not survive an MP4 export."""
-    (source, *_), (a, b) = asset.tracksWithMediaType_(AVMediaTypeVideo), stretch
+def _whole_frames(track, stretch: tuple[float, float]):
+    """The time range, on the asset's timeline, of the frames of track on screen during stretch. A part that starts or
+    ends inside a frame leaves a sliver of it, which plays as a hitch."""
+    offset, (a, b) = media_start(track), stretch
+    inside = min(INSIDE, (b - a) / 2)
+    start, end = (CMTimeMakeWithSeconds(t + offset, 6000) for t in (a + inside, b - inside))
+    if track.canProvideSampleCursors():
+        first, _ = _frame_at(track, start)
+        last, length = _frame_at(track, end)
+        start, end = first, CMTimeAdd(last, length)
+    whole = track.timeRange()  # an edit can open or close inside a frame
+    start = CMTimeMaximum(start, whole.start)
+    return CMTimeRangeFromTimeToTime(start, CMTimeMaximum(start, CMTimeMinimum(end, CMTimeRangeGetEnd(whole))))
+
+
+def _frame_at(track, at):
+    """When the frame on screen at a time on the asset's timeline starts there, and how long it lasts."""
+    media = track.samplePresentationTimeForTrackTime_(at)
+    if not media.flags & kCMTimeFlags_Valid:  # a gap in the video, with no frame to find
+        return at, kCMTimeZero
+    frame = track.makeSampleCursorWithPresentationTimeStamp_(media)
+    return CMTimeAdd(frame.presentationTimeStamp(), CMTimeSubtract(at, media)), frame.currentSampleDuration()
+
+
+def _picture(asset, span):
+    """One time range of the asset's video. Subtitle and data tracks do not survive an MP4 export."""
+    source, *_ = asset.tracksWithMediaType_(AVMediaTypeVideo)
     comp = AVMutableComposition.composition()
     track = comp.addMutableTrackWithMediaType_preferredTrackID_(AVMediaTypeVideo, kCMPersistentTrackID_Invalid)
     track.setPreferredTransform_(source.preferredTransform())  # portrait phone videos stay upright
-    start = CMTimeMakeWithSeconds(a + media_start(source), 6000)
-    _insert(track, CMTimeRangeMake(start, CMTimeMakeWithSeconds(b - a, 6000)), source, kCMTimeZero)
+    _insert(track, span, source, kCMTimeZero)
     return comp
 
 
-def _sound(asset, keep: list[tuple[float, float]], lengths: list):
-    """The asset's sound from the start of each stretch, for as long as its encoded picture runs, back to back; None
+def _is(track, fmt: Format) -> bool:
+    return any(CMFormatDescriptionGetMediaSubType(d) == CODECS[fmt] for d in track.formatDescriptions())
+
+
+def _drawn(comp):
+    """The video of comp drawn frame by frame, which makes the export encode it: a video already in the chosen format
+    is copied as it is, with the hidden frames from the last keyframe before each cut."""
+    drawn = AVMutableVideoComposition.videoCompositionWithPropertiesOfAsset_(comp)
+    (track,) = comp.tracksWithMediaType_(AVMediaTypeVideo)
+    size, turn = track.naturalSize(), track.preferredTransform()
+    if abs(turn.b) > abs(turn.a):  # the picture is turned upright, but not the canvas
+        drawn.setRenderSize_((size.height, size.width))
+    return drawn
+
+
+def _most_bytes(track, seconds: float, fmt: Format) -> int:
+    """The size that keeps a stretch of track to about its average bitrate, 0 when that is unknown."""
+    room = H264_ROOM if fmt is Format.H264 and not _is(track, Format.H264) else 1.0
+    return int(track.estimatedDataRate() / 8 * room * (seconds + KEYFRAME_ROOM))
+
+
+def _sound(asset, spans: list, lengths: list):
+    """The asset's sound from the start of each time range, for as long as its encoded picture runs, back to back; None
     when there is none there."""
     sources = asset.tracksWithMediaType_(AVMediaTypeAudio)
     if not sources:
         return None
     comp = AVMutableComposition.composition()
     track = comp.addMutableTrackWithMediaType_preferredTrackID_(AVMediaTypeAudio, kCMPersistentTrackID_Invalid)
-    offset, at = media_start(asset.tracksWithMediaType_(AVMediaTypeVideo)[0]), kCMTimeZero
-    for (a, _), length in zip(keep, lengths, strict=True):
-        _insert(track, CMTimeRangeMake(CMTimeMakeWithSeconds(a + offset, 6000), length), sources[0], at)
+    at = kCMTimeZero
+    for span, length in zip(spans, lengths, strict=True):
+        _insert(track, CMTimeRangeMake(span.start, length), sources[0], at)
         at = CMTimeAdd(at, length)
     return comp if CMTimeGetSeconds(track.timeRange().duration) > 0 else None
 
@@ -669,9 +738,10 @@ def _await(
 
 def _encode(
     name: str, comp, preset: str, out: Path, progress: Progress, cancelled: Cancelled, metadata: list | None = None,
-    mix=None,
+    mix=None, drawn=None, most_bytes: int = 0,
 ) -> None:
-    """Export comp, a part of the video name, to out, starting again when macOS stalls."""
+    """Export comp, a part of the video name, to out, starting again when macOS stalls. most_bytes is about
+    the size it is held to; 0 leaves it to the preset."""
     for attempt in range(1, EXPORT_TRIES + 1):
         if cancelled():
             raise TrimCancelled
@@ -685,6 +755,10 @@ def _encode(
             session.setMetadata_(metadata)
         if mix is not None:
             session.setAudioMix_(mix)
+        if drawn is not None:
+            session.setVideoComposition_(drawn)
+        if most_bytes:
+            session.setFileLengthLimit_(most_bytes)
         out.unlink(missing_ok=True)
         try:
             return _await(session, progress, cancelled, out)
@@ -694,19 +768,115 @@ def _encode(
             log.warning("trim export of %s: %s; starting it again (try %d of %d)", name, e, attempt + 1, EXPORT_TRIES)
 
 
-def _join(pieces: list[Path], lengths: list, sound: Path | None):
-    """The encoded pieces back to back, each whole, over the sound."""
+def _failed(doing: str, source) -> OSError:
+    err = source.error()
+    return OSError(f"{doing}: {err.localizedDescription() if err else 'unknown error'}")
+
+
+def _samples(piece: Path):
+    """The encoded frames of piece as stored, in decode order: each with when it is shown and decoded, and how long it
+    lasts."""
+    track = _track(piece, AVMediaTypeVideo)
+    reader, _ = AVAssetReader.alloc().initWithAsset_error_(track.asset(), None)
+    if reader is None:
+        raise OSError(f"cannot read {piece.name} back")
+    output = AVAssetReaderTrackOutput.alloc().initWithTrack_outputSettings_(track, None)
+    reader.addOutput_(output)
+    if not reader.startReading():
+        raise _failed(f"cannot read {piece.name} back", reader)
+    while (sample := output.copyNextSampleBuffer()) is not None:
+        if CMSampleBufferGetNumSamples(sample):
+            shown, decoded = CMSampleBufferGetPresentationTimeStamp(sample), CMSampleBufferGetDecodeTimeStamp(sample)
+            if not decoded.flags & kCMTimeFlags_Valid:  # the same time, with no frames out of order
+                decoded = shown
+            yield sample, shown, decoded, CMSampleBufferGetDuration(sample)
+    if reader.status() != AVAssetReaderStatusCompleted:
+        raise _failed(f"cannot read {piece.name} back", reader)
+
+
+def _delay(piece: Path):
+    """How long before its first frame is shown piece starts decoding: pieces of one video can differ."""
+    with objc.autorelease_pool():
+        for _, shown, decoded, _ in _samples(piece):
+            return CMTimeSubtract(shown, decoded)
+    raise OSError(f"{piece.name} was encoded without a frame")
+
+
+def _chain(pieces: list[Path], out: Path, progress: Progress, cancelled: Cancelled) -> list:
+    """Write the encoded pieces back to back to out, unchanged, and return how long each runs. A composition can leave
+    an edit at each join instead, and VLC shows no picture from the second edit on."""
+    first = _track(pieces[0], AVMediaTypeVideo)
+    delays = [_delay(p) for p in pieces]
+    # every piece decodes as early as the one that needs it most, or decode times would go back at a join
+    delay = functools.reduce(CMTimeMaximum, delays)
+    writer, err = AVAssetWriter.alloc().initWithURL_fileType_error_(NSURL.fileURLWithPath_(str(out)), AVFileTypeMPEG4, None)
+    if writer is None:
+        raise OSError(f"cannot join the video: {err.localizedDescription() if err else 'unknown error'}")
+    sink = AVAssetWriterInput.alloc().initWithMediaType_outputSettings_sourceFormatHint_(
+        AVMediaTypeVideo, None, first.formatDescriptions()[0]
+    )
+    sink.setMediaTimeScale_(first.naturalTimeScale())
+    writer.setMovieTimeScale_(first.naturalTimeScale())
+    writer.addInput_(sink)
+    if not writer.startWriting():
+        raise _failed("cannot join the video", writer)
+    writer.startSessionAtSourceTime_(delay)
+    lengths: list = []
+    at = delay  # where the next piece starts, late enough that no frame is decoded before 0
+    try:
+        for i, piece in enumerate(pieces):
+            with objc.autorelease_pool():
+                opens = end = None
+                for sample, shown, decoded, length in _samples(piece):
+                    if opens is None:  # a piece's first frame can come after 0, which its track hides
+                        opens = end = shown
+                        shift = CMTimeSubtract(at, opens)
+                        early = CMTimeSubtract(shift, CMTimeSubtract(delay, delays[i]))
+                    timing = (length, CMTimeAdd(shown, shift), CMTimeAdd(decoded, early))
+                    status, moved = CMSampleBufferCreateCopyWithNewTiming(None, sample, 1, (timing,), None)
+                    if status:
+                        raise OSError(f"cannot join the video: error {status}")
+                    _until(sink.isReadyForMoreMediaData, cancelled, out)
+                    if not sink.appendSampleBuffer_(moved):
+                        raise _failed("cannot join the video", writer)
+                    end = CMTimeMaximum(end, CMTimeAdd(shown, length))
+            lengths.append(CMTimeSubtract(end, opens))
+            at = CMTimeAdd(at, lengths[-1])
+            progress((i + 1) / len(pieces))
+        sink.markAsFinished()
+        writer.endSessionAtSourceTime_(at)
+        finished = threading.Event()
+        writer.finishWritingWithCompletionHandler_(finished.set)
+        _until(finished.is_set, cancelled, out)
+        if writer.status() != AVAssetWriterStatusCompleted:
+            raise _failed("cannot join the video", writer)
+    except BaseException:
+        writer.cancelWriting()
+        raise
+    return lengths
+
+
+def _until(ready: Callable[[], bool], cancelled: Cancelled, out: Path, stall: float = STALL_SECONDS) -> None:
+    """Wait for the writer of out to be ready, for as long as out grows: a slow share can take minutes."""
+    size, moved = -1, time.monotonic()
+    while not ready():
+        if cancelled():
+            raise TrimCancelled
+        if (grown := _size(out)) != size:
+            size, moved = grown, time.monotonic()
+        elif time.monotonic() - moved > stall:
+            raise OSError("joining the video stopped moving")
+        time.sleep(0.005)
+
+
+def _join(picture: Path, sound: Path | None):
+    """The joined picture over the sound."""
     comp = AVMutableComposition.composition()
-    track = comp.addMutableTrackWithMediaType_preferredTrackID_(AVMediaTypeVideo, kCMPersistentTrackID_Invalid)
-    at = kCMTimeZero
-    for path, length in zip(pieces, lengths, strict=True):
-        source = _track(path, AVMediaTypeVideo)
-        _insert(track, source.timeRange(), source, at)
-        at = CMTimeAdd(at, length)
-    if sound is not None:
-        source = _track(sound, AVMediaTypeAudio)
-        track = comp.addMutableTrackWithMediaType_preferredTrackID_(AVMediaTypeAudio, kCMPersistentTrackID_Invalid)
-        _insert(track, source.timeRange(), source, kCMTimeZero)
+    for path, media in ((picture, AVMediaTypeVideo), (sound, AVMediaTypeAudio)):
+        if path is not None:
+            source = _track(path, media)
+            track = comp.addMutableTrackWithMediaType_preferredTrackID_(media, kCMPersistentTrackID_Invalid)
+            _insert(track, source.timeRange(), source, kCMTimeZero)
     return comp
 
 
@@ -731,15 +901,18 @@ def _write(
     keep = [(a, min(b, last)) for a, b in keep if a < last]
     if not keep:
         raise OSError(f"nothing of {src.name} is left to keep")
+    spans = [_whole_frames(videos[0], k) for k in keep]
     pieces = [work / f"{i}.mp4" for i in range(len(keep))]
     done = [0.0] * len(keep)
     stop = threading.Event()
 
     def encode(i: int) -> None:
         with objc.autorelease_pool():
+            comp = _picture(open_asset(src), spans[i])
             _encode(
-                src.name, _picture(open_asset(src), keep[i]), PRESETS[fmt], pieces[i], lambda f: done.__setitem__(i, f),
-                lambda: stop.is_set() or cancelled(),
+                src.name, comp, PRESETS[fmt], pieces[i], lambda f: done.__setitem__(i, f),
+                lambda: stop.is_set() or cancelled(), drawn=_drawn(comp) if _is(videos[0], fmt) else None,
+                most_bytes=_most_bytes(videos[0], CMTimeGetSeconds(spans[i].duration), fmt),
             )
             done[i] = 1.0
 
@@ -749,19 +922,21 @@ def _write(
             (1 - JOIN_SHARE) * sum(f * (b - a) for f, (a, b) in zip(done, keep)) / total
         ))
 
-    # a piece ends with a whole frame, so it can outlast its stretch by most of one; the sound follows the pieces
-    lengths = [_track(p, AVMediaTypeVideo).timeRange().duration for p in pieces]
-    heard, sound = _sound(asset, keep, lengths), None
+    def joining(part: int) -> Progress:
+        return lambda f: progress(1 - JOIN_SHARE + JOIN_SHARE * (part + f) / 3)
+
+    picture = work / "picture.mp4"
+    lengths = _chain(pieces, picture, joining(0), cancelled)
+    for piece in pieces:  # or the working folder would hold the video three times
+        piece.unlink()
+    # the encoder can round a piece's length; the sound follows the pieces
+    heard, sound = _sound(asset, spans, lengths), None
     if heard is not None:
         sound = work / "sound.mp4"
-        _encode(
-            src.name, heard, PRESETS[fmt], sound, lambda f: progress(1 - JOIN_SHARE + JOIN_SHARE / 2 * f), cancelled,
-            mix=_audio_mix(heard),
-        )
+        _encode(src.name, heard, PRESETS[fmt], sound, joining(1), cancelled, mix=_audio_mix(heard))
     out = work / "joined.mp4"
     _encode(
-        src.name, _join(pieces, lengths, sound), AVAssetExportPresetPassthrough, out,
-        lambda f: progress(1 - JOIN_SHARE / 2 + JOIN_SHARE / 2 * f), cancelled, _metadata(asset),
+        src.name, _join(picture, sound), AVAssetExportPresetPassthrough, out, joining(2), cancelled, _metadata(asset),
     )
     return out
 

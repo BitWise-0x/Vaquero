@@ -244,7 +244,7 @@ it after the current file. A model or update download picks up where it stopped 
 <p>With <b>Trim to the person</b> on, Round up places the matches, then trims each matched MOV, MP4 or M4V it placed,
 one after another: the video is cut down to the stretches where the person is on screen, with frames that show them
 alongside others kept. The new video is saved beside the placed one in the destination as
-<code>name.&lt;reference folder&gt;.mp4</code>, at the highest quality Apple's encoder offers; the placed video is left
+<code>name.&lt;reference folder&gt;.mp4</code>, at about the original's bitrate; the placed video is left
 as it is, and the new video keeps its capture date. Trim uses the scan's reference photos and the current match
 threshold. By default it looks at one frame a second through the whole video, then six a second where they come and go,
 so a long video takes a few minutes. A face turned sideways next to

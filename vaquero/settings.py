@@ -221,7 +221,7 @@ class SettingsDialog(QDialog):
         self.trim_format = self._choice(TRIM_FORMAT_KEY, TRIM_FORMATS, str)
         self.trim_search = self._choice(TRIM_SEARCH_KEY, TRIM_SEARCHES, str)
         self.trim_margin = self._choice(TRIM_MARGIN_KEY, TRIM_MARGINS, float)
-        form.addRow("Video format", self._hinted(self.trim_format, "Highest quality either way."))
+        form.addRow("Video format", self._hinted(self.trim_format, "At about the original's bitrate."))
         form.addRow("Finding the person", self._hinted(
             self.trim_search, "Thorough catches brief scenes, in twice the time."
         ))

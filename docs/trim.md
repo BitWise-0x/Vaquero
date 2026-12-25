@@ -31,7 +31,7 @@ The **Trim** section of the log shows the settings in use, one progress bar for 
 ## The new video
 
 - Saved in the destination, beside the moved or copied video, as `name.<reference folder>.mp4`. A name already taken gets a number.
-- HEVC or H.264, at the highest quality Apple's encoder offers.
+- HEVC or H.264, at about the original's bitrate or less. H.264 from a video in a newer format gets up to twice that, which it needs for the same picture.
 - Nothing is written for a video when no frame shows the person, or when its trim is cancelled.
 - Undo of the copy or move leaves trimmed videos in place.
 - A video the destination already had, or one the copy or move failed to place, is not trimmed.

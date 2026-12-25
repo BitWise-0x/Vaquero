@@ -119,7 +119,7 @@ Vaquero shows in the Dock, in the menu bar, or both; choose in **Settings**. One
 | Open Vaquero at login | off | Needs the installed app; macOS may ask for approval in **System Settings > General > Login Items** |
 | Notify me when a scan, copy, move or trim finishes in the background | on | A notification from the menu bar icon |
 | Check for updates when Vaquero opens | on | See [Install](install.md#updates) |
-| Trim: Video format | HEVC | HEVC for smaller files, H.264 for older devices and players; both at the encoder's highest quality |
+| Trim: Video format | HEVC | HEVC for smaller files, H.264 for older devices and players; both at about the original's bitrate, twice it for H.264 from a newer format |
 | Trim: Finding the person | Standard | How often the whole video is checked: a frame each second, every 2 seconds (Fast) or every half second (Thorough, about twice as long) |
 | Trim: Extra around each scene | Half a second | With whole shots off, extra video kept before and after each stretch, within its shot: half a second, one second or none |
 | Trim: Keep the whole shot | Up to 10 seconds | Keeps a shot with the person from cut to cut, also while their face is out of view: up to 10, 20 or 30 seconds either side of a match, or off |

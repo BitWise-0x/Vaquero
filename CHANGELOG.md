@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.39.1 (2026-12-25)
+
+### Bug Fixes
+
+- **app**: Keep moved matches listed at their new place
+  ([`d54dfcf`](https://github.com/BitWise-0x/Vaquero/commit/d54dfcff39505ba656984b83c33dddc8e1f96651))
+
+
 ## v0.39.0 (2026-12-25)
 
 ### Features

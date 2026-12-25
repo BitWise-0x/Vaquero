@@ -19,6 +19,7 @@ description: Fixes for the common problems.
 | `the drive ... is not connected` | A saved folder is on a drive or share that is not mounted. Connect it, then click **Scan** or **Round up**. |
 | `No permission to use ...` | The folder's own permissions deny access. Fix them in Finder > Get Info > Sharing & Permissions. |
 | A matched video was not trimmed | Only MOV, MP4 and M4V videos are trimmed. AVI and MKV are scanned and placed but not trimmed. See [Trim a video](trim.md#limits). |
+| A trimmed video freezes or goes silent in VLC after skipping ahead | It was made with Vaquero 0.39.1 or earlier. Update Vaquero, then trim the original again. |
 | `no frame of ... shows ...` | Nothing was written. The person is too small, turned away or not in the video; lower the threshold, or pick **Thorough** under **Finding the person** in **Settings**. |
 | `no permission to add files to ...` | The destination cannot be written. Pick another destination. |
 | The menu bar icon is missing | The menu bar is full: on a Mac with a notch, icons beyond it are hidden. Quit an app with a menu bar icon, or turn on **Show Vaquero in the Dock** in **Settings**. |

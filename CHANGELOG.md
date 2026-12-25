@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.40.3 (2026-12-25)
+
+### Bug Fixes
+
+- **trim**: Clear what a trim cut short left behind
+  ([`6d69c1f`](https://github.com/BitWise-0x/Vaquero/commit/6d69c1fc69fbaa3436172ebae6715b81a9f4068c))
+
+
 ## v0.40.2 (2026-12-25)
 
 ### Bug Fixes

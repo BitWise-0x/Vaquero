@@ -12,7 +12,7 @@ description: Pick the folders, scan, check the matches, then copy or move them.
 3. **Destination**: pick where the matches go. It is created if missing and never scanned.
 4. Click **Scan**. Nothing moves yet.
 5. Check the matches in **Matches**, above the log. Double-click one to open it; click a column to sort.
-6. Choose **Copy** or **Move**, then click **Round up**.
+6. Choose **Copy** or **Move**, then click **Round up**. A moved match stays in **Matches**, at its new place.
 7. Changed your mind? **Edit > Undo** puts the files back.
 
 Round up starts only when the destination can take the files and still keep 1 GB free (a twentieth of a smaller disk); files already there need no space. Trim stops once its disk is down to that spare space. A job that does not start, stops early or fails says why in a dialog, the status line and the log.

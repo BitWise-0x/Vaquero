@@ -18,6 +18,7 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from contextlib import closing
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
@@ -272,7 +273,8 @@ menu opens on the job's progress bar and time left, with Cancel, Scan, Undo and 
 <p>Above the log, <b>Scanned</b> counts files done and <b>Matches found</b> counts matches so far, in amber.
 The line ends with <b>DONE</b> or <b>CANCELLED</b>.</p>
 <p><b>Matches</b> lists each match as the scan finds it, with its result, score, refs, kind and file, best first. Click a column to sort by
-it. Double-click a match to open it, or right-click it to show it in the Finder or copy its path.</p>
+it. Double-click a match to open it, or right-click it to show it in the Finder or copy its path. A moved match stays listed, at its new
+place.</p>
 <p>The log is split into sections: <b>Setup</b>, <b>Reference face</b>, <b>Scanning</b>, <b>Result</b>, then
 <b>Move</b> or <b>Copy</b>, and <b>Trim</b>. Click a file or folder name in the log to open it, Option-click to show it in the
 Finder, or right-click it to copy its path. Hover over a name for its full path.</p>
@@ -982,6 +984,7 @@ class Window(QMainWindow):
         self.menu_status = READY  # the last result, short enough for one line of the menu bar menu
         self.job_started = 0.0
         self.dropped: list[ScanResult] = []  # results a move took away; an undo brings them back
+        self.placed: dict[Path, ScanResult] = {}  # the newest scan's moved results where they are now, by old path
         self._undo_cache: tuple[tuple[float, int], list[JournalRow]] | None = None
         self.results: list[ScanResult] = []
         self.thread: QThread | None = None
@@ -1271,11 +1274,13 @@ class Window(QMainWindow):
 
     def _update_match_count(self) -> None:
         self.settings.setValue("threshold", self.threshold.value())
-        self.match_list.show_matches(self._matches(), self.threshold.value(), self.scan_refs, self.scan_root)
-        if self.results:
-            m = self._matches()
-            self._show_found(len(m))
-            self.status.setText(f"{len(m)} matches of {len(self.results)} scanned at threshold {self.threshold.value():.2f}")
+        t = self.threshold.value()
+        m = self._matches()
+        listed = m + [r for r in self.placed.values() if r.score >= t]
+        self.match_list.show_matches(listed, t, self.scan_refs, self.scan_root)
+        if scanned := len(self.results) + len(self.placed):
+            self._show_found(len(listed))
+            self.status.setText(f"{len(listed)} matches of {scanned} scanned at threshold {t:.2f}")
             self.execute_btn.setEnabled(bool(m) and not self.busy)
 
     @property
@@ -1493,6 +1498,8 @@ class Window(QMainWindow):
         if back:
             self.results += back
             self.dropped = [r for r in self.dropped if r not in back]
+            for r in back:
+                self.placed.pop(r.path, None)
         self._set_busy(False)
         self._update_match_count()
         self._done(
@@ -1817,7 +1824,7 @@ class Window(QMainWindow):
         pack = self.packs.get(self.model.currentText())
         if pack is None:
             return
-        self.results = []
+        self.results, self.placed = [], {}
         self.match_list.setRowCount(0)
         stamp = f"{datetime.now():%Y%m%d-%H%M%S}"
         LOG_DIR.mkdir(parents=True, exist_ok=True)
@@ -1986,9 +1993,12 @@ class Window(QMainWindow):
         log.info("scan report updated with what was done with each match: %s", report, extra=link)
 
     def _drop_moved(self) -> None:
-        """Forget results a move took away; without a file system call per result, which stalls on a dead share."""
+        """Take moved results out of the next Round up, and list them where they went; without a file system call
+        per result, which stalls on a dead share."""
         if isinstance(self.job, TransferWorker) and self.job.moved:
-            self.dropped += [r for r in self.results if r.path in self.job.moved]
+            gone = [r for r in self.results if r.path in self.job.moved]
+            self.dropped += gone
+            self.placed |= {r.path: replace(r, path=Path(self.job.outcomes[r.path].dst)) for r in gone}
             self.results = [r for r in self.results if r.path not in self.job.moved]
 
     def _on_failed(self, msg: str) -> None:
@@ -1998,6 +2008,8 @@ class Window(QMainWindow):
         self._record_dispositions()
         self._drop_moved()
         self._set_busy(False)
+        if isinstance(self.job, TransferWorker):
+            self._update_match_count()
         self.menu_status = shorten(f"Failed: {msg}")
         if self.stopping:  # a stopped download ends this way: it resumes next time
             self._done(msg, cancelled=True)

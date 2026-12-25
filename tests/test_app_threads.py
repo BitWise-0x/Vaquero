@@ -376,3 +376,48 @@ def test_a_live_match_goes_into_place_without_sorting_the_whole_list(
     rows = [(w.match_list.item(r, 1).text(), w.match_list.item(r, 4).text()) for r in range(w.match_list.rowCount())]
     assert rows == sorted(found, reverse=True)
     assert compares < 500 * 20
+
+
+@pytest.mark.parametrize("others", [0, 1])
+def test_moved_matches_stay_listed_where_they_went(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, others: int
+) -> None:
+    """A move once emptied the list, while the count kept its old number when every scanned file had matched."""
+    source, dest = tmp_path / "source", tmp_path / "dest"
+    source.mkdir()
+    (source / "a.jpg").write_bytes(b"a")
+    w = _window(tmp_path, monkeypatch)
+    w.journal = tmp_path / "moves.csv"
+    w.scan_root = source
+    w.threshold.setValue(0.35)
+    w.transfer_move.setChecked(True)
+    w._on_finished(
+        [ui.ScanResult(source / "a.jpg", "image", 0.5, 1, 1)]
+        + [ui.ScanResult(source / f"other{i}.jpg", "image", 0.1, 1) for i in range(others)],
+        False, 1, "",
+    )
+
+    def listed() -> list[str]:
+        return [w.match_list.url_at(row).toLocalFile() for row in range(w.match_list.rowCount())]
+
+    w._execute(source, source, dest)
+    _wait_idle(w)
+
+    assert (dest / "a.jpg").exists()
+    assert listed() == [str(dest / "a.jpg")]
+    assert w.found.text() == f"Matches found: {ui.status_value('1')}"
+    assert not w._matches()
+    assert not w.execute_btn.isEnabled()
+
+    w.threshold.setValue(0.6)
+    assert listed() == []
+    w.threshold.setValue(0.35)
+    assert listed() == [str(dest / "a.jpg")]
+
+    undo = ui.UndoWorker(ui.last_run(w.journal), w.journal)
+    undo.finished.connect(w._on_undo_finished, ui.QUEUED)
+    w._run(undo, "the undo")
+    _wait_idle(w)
+
+    assert listed() == [str(source / "a.jpg")]
+    assert w.execute_btn.isEnabled()

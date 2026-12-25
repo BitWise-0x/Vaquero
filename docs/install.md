@@ -7,7 +7,7 @@ description: Download Vaquero, open it, and allow the folders it reads.
 
 - A Mac with Apple Silicon (M1 or later)
 - macOS 14.4 or later
-- About 500 MB free: the app and the face model it downloads on first launch
+- About 900 MB free: the app, the face model it downloads on first launch, and the copy of it compiled for this Mac
 
 ## Install
 

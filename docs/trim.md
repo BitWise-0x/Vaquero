@@ -24,7 +24,7 @@ The **Trim** section of the log shows the settings in use, one progress bar for 
 - The rest of each shot the person is in, also while their face is out of view: up to ten seconds either side of a match by default. A video filmed in one take is one shot.
 - Shots where no face shows, between two shots of the person up to ten seconds apart.
 - With **Keep the whole shot** off, only the scenes where the face matches, with half a second before and after each by default. Those less than a second apart in the same shot are joined.
-- No shots of other people alone: a stretch ends where the camera cuts away from the person.
+- No shots of other people alone: a stretch ends where the camera cuts away from the person or the shot fades into another.
 - The original's audio, cut with the picture to within a frame. The log says whether the new video has audio.
 - The original's capture date, location and title.
 
@@ -56,7 +56,7 @@ MKV, most AVI, HEVC tagged `hev1`, AV1 and VP9 videos are trimmed from a tempora
 | Video format | HEVC | HEVC for smaller files, H.264 for older devices and players |
 | Finding the person | Standard | A frame each second; every 2 seconds (Fast); every half second (Thorough, about twice as long) |
 | Extra around each scene | Half a second | With **Keep the whole shot** off: kept before and after each stretch, within its shot: half a second, one second, or none to cut tight |
-| Keep the whole shot | Up to 10 seconds | A shot the face matches in is kept from cut to cut, also while the face is out of view: up to 10, 20 or 30 seconds either side of a match, or off |
+| Keep the whole shot | Up to 10 seconds | A shot the face matches in is kept from its first frame to its last, up to a cut or a fade, also while the face is out of view: up to 10, 20 or 30 seconds either side of a match, or off |
 | Keep faceless shots in between | On | With **Keep the whole shot**: also the shots where no face shows, between two shots of the person up to ten seconds apart |
 
 ## How long it takes

@@ -621,6 +621,113 @@ def test_a_scene_keeps_the_person_turned_sideways_but_a_weak_face_elsewhere_is_l
     assert only == pytest.approx((20.0, 32.0), abs=0.01)
 
 
+# fades
+
+
+def scene(seed: int, wide: int = 32) -> np.ndarray:
+    """A still picture of soft shapes, 18 high."""
+    rough = np.random.default_rng(seed).uniform(0, 255, (5, wide // 4 + 1)).astype(np.float32)
+    return cv2.resize(rough, (wide, 18), interpolation=cv2.INTER_CUBIC).clip(0, 255)
+
+
+def shown(pictures: list[np.ndarray]) -> list[tuple[float, np.ndarray]]:
+    return [(k / 12, p.clip(0, 255).astype(np.uint8)) for k, p in enumerate(pictures)]
+
+
+def faded(a: np.ndarray, b: np.ndarray, n: int) -> list[np.ndarray]:
+    """Two seconds of a, n pictures of it turning into b, and two seconds of b."""
+    return [a] * 24 + [a + (b - a) * (k + 1) / (n + 1) for k in range(n)] + [b] * 24
+
+
+BLACK = np.zeros((18, 32), np.float32)
+
+
+@pytest.mark.parametrize("a, b", [(scene(1), scene(2)), (scene(3), BLACK), (BLACK, scene(4))])
+@pytest.mark.parametrize("n", [6, 12, 24, 34])
+def test_a_fade_is_found_where_it_is(a: np.ndarray, b: np.ndarray, n: int) -> None:
+    ((start, stop),) = trim.find_fades(shown(faded(a, b, n)), [])
+
+    # within half a second at either end, where the other picture hardly shows
+    assert start == pytest.approx(2.0, abs=0.5) and stop == pytest.approx(2.0 + n / 12, abs=0.5)
+
+
+def test_a_fade_is_found_across_the_batches_the_pictures_are_read_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    pictures = shown(faded(scene(1), scene(2), 34))
+    whole = trim.find_fades(pictures, [])
+    monkeypatch.setattr(trim, "FADE_BATCH", 40)
+
+    assert trim.find_fades(pictures, []) == whole
+
+
+def test_a_fade_is_found_while_someone_walks_through_it() -> None:
+    pictures = faded(scene(1), scene(2), 14)
+    for k, p in enumerate(pictures):
+        pictures[k] = p = p.copy()
+        p[4:, k // 2 % 28 : k // 2 % 28 + 5] = 20
+
+    assert len(trim.find_fades(shown(pictures), [])) == 1
+
+
+def test_what_is_not_a_fade() -> None:
+    room, wide = scene(1), scene(5, 160)
+    title = room.copy()
+    title[8:11, 6:26] = 255
+
+    assert trim.find_fades(shown([room] * 24 + [scene(2)] * 24), [2.0]) == []  # a cut
+    assert trim.find_fades(shown([wide[:, k : k + 32] for k in range(120)]), []) == []  # the camera moves along
+    street, swing = scene(10, 160), [0] * 24 + [*range(1, 11)] + [10] * 24
+    assert trim.find_fades(shown([street[:, k : k + 32] for k in swing]), []) == []  # it swings to one side and stops
+    assert trim.find_fades(shown([room] * 24 + [scene(2)] * 24), []) == []  # a cut that was missed
+    assert trim.find_fades(shown(faded(room, room * 0.3, 12)), []) == []  # the light goes down
+    assert trim.find_fades(shown(faded(room, title, 12)), []) == []  # a title comes up
+    assert trim.find_fades(shown(faded(BLACK + 220, BLACK + 120, 12)), []) == []  # a bare wall darkens
+    assert trim.find_fades([], []) == trim.find_fades(shown([room]), []) == []
+
+
+def test_a_fade_is_not_made_up_across_a_part_that_was_not_decoded() -> None:
+    pictures = shown(faded(scene(1), scene(2), 12))
+
+    assert trim.find_fades([(t + 5 * (t > 2.4), p) for t, p in pictures], []) == []
+
+
+def test_a_fade_between_two_kept_shots_is_kept() -> None:
+    kept = [(1.0, 9.998), (11.002, 15.0), (20.0, 25.0)]
+
+    assert trim.over_fades(kept, [(10.0, 11.0)]) == [(1.0, 15.0), (20.0, 25.0)]
+    assert trim.over_fades(kept, [(15.5, 17.0)]) == kept  # one side is not kept up to it
+
+
+@pytest.mark.parametrize("hardware", [True, False])
+@pytest.mark.parametrize("before, opens", [(False, 40.0), (True, 28.0)])
+def test_a_whole_shot_does_not_reach_back_through_a_fade(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, before: bool, opens: float, hardware: bool
+) -> None:
+    """The person is in the shot from 40 s on and, with before, in the last of the one that fades into it."""
+    path = tmp_path / "long.mp4"
+    out = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 12, (320, 180))
+    old, new = (cv2.resize(scene(k), (320, 180)) for k in (1, 2))
+    for k in range(80 * 12):
+        there = min(max(k / 12 - 40, 0), 1)
+        gray = old + (new - old) * there
+        frame = np.repeat(gray[..., None], 3, axis=2)
+        if 43 <= k / 12 < 60 or (before and 38 <= k / 12 < 40):
+            frame[:40, :40] = (0, 0, 255)
+        out.write(frame.clip(0, 255).astype(np.uint8))
+    out.release()
+
+    def looks(_matcher, frame) -> list[trim.Look]:
+        blue, _, red = frame[5:35, 5:35].reshape(-1, 3).mean(axis=0)
+        return [face(1.0)] if red - blue > 120 else []
+
+    monkeypatch.setattr(trim, "_looks", looks)
+    if not hardware:
+        monkeypatch.setattr(trim, "HardwareFrames", trim.SoftwareFrames)
+
+    (only,) = search(path, whole_shot=10.0).stretches
+
+    assert only == pytest.approx((opens, 70.0), abs=1.1)
+
+
 # exporting
 
 

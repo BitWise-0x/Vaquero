@@ -98,6 +98,15 @@ CUT_SLACK = 2e-3  # seconds
 CUT_ALONE = 2.0  # and by this many times more than the frames around it do: movement changes many in a row
 FAINT_CUT = 5.0  # dark or flat pictures differ less, so a smaller change counts
 FAINT_ALONE = 8.0  # where the frames around it hardly change at all
+FADE_FPS = 12.0  # small gray pictures kept each second to find where one shot fades into the next
+FADES = (5, 8, 12, 18, 24, 36)  # how long a fade can run, in those pictures
+FADE_BATCH = 4096  # pictures looked at together
+FADE_CHANGE = 12.0  # the pictures at its two ends differ by this much (0 to 255), as does each pixel looked at
+FADE_ALIKE = 0.35  # and show different scenes: their correlation is under this
+FADE_STEADY = 0.2  # the share of the new picture grows evenly, within this
+FADE_TOGETHER = 0.3  # and over the whole picture at once, within this; a moving camera changes it bit by bit
+FADE_STILL = 0.5  # the shots on either side change less than this share of what the fade does
+FADE_OFF = 0.41  # and the three together stay under this
 WEAK = 0.1  # a face near a match may score this much under the threshold
 WEAK_FLOOR = 0.25  # but no less than this: strangers reach it
 SAME_PLACE = 0.3  # a followed face overlaps its box in the sample before by this much (intersection over union)
@@ -213,6 +222,85 @@ def find_cuts(changes: list[tuple[float, float]]) -> list[float]:
     return cuts
 
 
+def _fade(p: np.ndarray, i: int, j: int) -> float | None:
+    """How far the pictures from i to j are from one shot fading into another, or None when they do not."""
+    d = p[j] - p[i]
+    size = np.abs(d)
+    big = size >= FADE_CHANGE
+    if big.mean() < 0.25:
+        return None
+    around = (p[max(0, i - 6)] - p[i], p[min(len(p) - 1, j + 6)] - p[j])
+    still = max(float(np.median(np.abs(a)[big] / size[big])) for a in around)
+    if still >= FADE_STILL:
+        return None
+    shares = (p[i + 1 : j, big] - p[i, big]) / d[big]  # of the new picture, in each pixel
+    share = np.median(shares, axis=1)
+    steady = float(np.abs(share - np.arange(1, j - i) / (j - i)).max())
+    if steady >= FADE_STEADY:
+        return None
+    together = float(np.median(np.abs(shares - share[:, None]), axis=1).max())
+    off = together + steady / 2 + 0.3 * still
+    return off if together < FADE_TOGETHER and off < FADE_OFF else None
+
+
+def find_fades(pictures: list[tuple[float, np.ndarray]], cuts: list[float]) -> list[tuple[float, float]]:
+    """Where one shot fades into the next, or to or from black, as (start, end), from small gray pictures FADE_FPS
+    apart."""
+    found: list[tuple[float, float, float]] = []
+    for k in range(0, len(pictures), FADE_BATCH):  # hours of them as floating point would take gigabytes
+        found += _fades(pictures[max(0, k - FADES[-1] - 12) : k + FADE_BATCH], cuts)
+    out: list[tuple[float, float]] = []
+    for _, start, stop in sorted(found):
+        if all(stop <= a or start >= b for a, b in out):
+            out.append((start, stop))
+    return sorted(out)
+
+
+def _fades(pictures: list[tuple[float, np.ndarray]], cuts: list[float]) -> list[tuple[float, float, float]]:
+    """Every pair of pictures one shot could have faded into another between: how far off it is, start and end."""
+    if len(pictures) <= FADES[0]:
+        return []
+    times = np.array([t for t, _ in pictures])
+    p = np.stack([x for _, x in pictures]).reshape(len(pictures), -1).astype(np.float32)
+    relief = p - p.mean(axis=1, keepdims=True)
+    size = np.linalg.norm(relief, axis=1, keepdims=True)
+    plain = size[:, 0] < 3.0 * math.sqrt(p.shape[1])
+    relief /= size + 30.0  # a black picture is like no other
+    shot = np.searchsorted(np.array(cuts), times + 1e-3)
+    found: list[tuple[float, float, float]] = []
+    for n in FADES:
+        if n >= len(p):
+            break
+        alike = np.einsum("ij,ij->i", relief[:-n], relief[n:])
+        alike[plain[:-n] & plain[n:]] = 1.0  # nothing in either to tell them apart by: only the light changed
+        close = times[n:] - times[:-n] <= 1.5 * n / FADE_FPS  # no gap in the video in between
+        for i in np.flatnonzero((alike < FADE_ALIKE) & (shot[:-n] == shot[n:]) & close):
+            if np.abs(p[i + n] - p[i]).mean() >= FADE_CHANGE and (off := _fade(p, int(i), int(i + n))) is not None:
+                found.append((off, float(times[i]), float(times[i + n])))
+    return found
+
+
+def over_fades(kept: list[tuple[float, float]], fades: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """kept with the fades between two shots that are both kept."""
+    out = list(kept)
+    for start, stop in fades:
+        before = any(a < start and b >= start - 2 * CUT_SLACK for a, b in kept)
+        after = any(b > stop and a <= stop + 2 * CUT_SLACK for a, b in kept)
+        if before and after:
+            out.append((start - 2 * CUT_SLACK, stop + 2 * CUT_SLACK))
+    return _joined(out) if len(out) > len(kept) else kept
+
+
+def _joined(kept: list[tuple[float, float]], gap: float = 0.0) -> list[tuple[float, float]]:
+    out: list[tuple[float, float]] = []
+    for a, b in sorted(kept):
+        if out and a - out[-1][1] <= gap:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out
+
+
 def _thumbnail(small: np.ndarray) -> np.ndarray:
     return cv2.resize(small, (64, 36), interpolation=cv2.INTER_AREA).astype(np.int16)
 
@@ -251,13 +339,7 @@ def bridge(
                 close = looked and np.diff([start, *looked, stop]).max() <= 2.5 / FINE_FPS
                 if close and not any(seen[t] for t in looked):
                     out.append((start + CUT_SLACK, stop - CUT_SLACK))
-    joined: list[tuple[float, float]] = []
-    for a, b in sorted(out):
-        if joined and a - joined[-1][1] <= 2 * CUT_SLACK + 1e-6:
-            joined[-1] = (joined[-1][0], b)
-        else:
-            joined.append((a, b))
-    return joined
+    return _joined(out, 2 * CUT_SLACK + 1e-6)
 
 
 def windows(hits: list[float], end: float, reach: float) -> list[tuple[float, float]]:
@@ -333,6 +415,7 @@ class Sampled(NamedTuple):
     ended: bool  # the video ran out before the range did
     late: bool = False  # the seek to the range's start missed frames
     changes: list[tuple[float, float]] = []  # each frame's time and difference from the one before, when asked for
+    pictures: list[tuple[float, np.ndarray]] = []  # and small gray pictures, FADE_FPS a second
 
 
 def _sample(
@@ -340,7 +423,7 @@ def _sample(
     cancelled: Cancelled, watch: bool = False,
 ) -> Sampled:
     """Decode start..end in order and hand check every frame that falls on the fps grid; with watch, note how much
-    every frame differs from the one before. Sequential decoding: seeking per sample would decode from the keyframe
+    every frame differs from the one before and keep small pictures. Sequential decoding: seeking per sample would decode from the keyframe
     before each one, seconds of frames apart."""
     # every range seeks, from 0 too: the one before it left the decoder elsewhere
     landing = video.seek(start)
@@ -349,6 +432,7 @@ def _sample(
     due = last = start
     checked = 0
     changes: list[tuple[float, float]] = []
+    pictures: list[tuple[float, np.ndarray]] = []
     before = None
     if not grabbed:
         return Sampled(last, checked, True)
@@ -356,14 +440,14 @@ def _sample(
         if grabbed:  # the seek's frame comes first
             grabbed = False
         elif not video.grab():
-            return Sampled(last, checked, True, late, changes)
+            return Sampled(last, checked, True, late, changes, pictures)
         t = video.time
         if t > end:
             if before is not None:  # the next range's first frame, which has none before it there
                 small = video.small()
                 if small is not None:
                     changes.append((t, float(np.abs(_thumbnail(small) - before).mean())))
-            return Sampled(last, checked, False, late, changes)
+            return Sampled(last, checked, False, late, changes, pictures)
         if t + 1e-3 < start:  # a seek lands at or before its target
             continue
         last = t
@@ -375,6 +459,8 @@ def _sample(
             if before is not None:
                 changes.append((t, float(np.abs(now - before).mean())))
             before = now
+            if not pictures or t - pictures[-1][0] >= 1 / FADE_FPS - 5e-3:
+                pictures.append((t, now.reshape(18, 2, 32, 2, 3).mean(axis=(1, 3, 4)).astype(np.uint8)))
         if not sample:
             continue
         if (frame := video.frame()) is not None:
@@ -451,9 +537,9 @@ def _parts(length: float, fps: float) -> list[tuple[float, float]]:
 def _sweep(
     path: Path, length: float, fps: float, matches: Callable[[float, Any], bool], cancelled: Cancelled,
     progress: Progress, decoder: Callable[[Path], Frames],
-) -> tuple[list[float], float, int, list[float]]:
+) -> tuple[list[float], float, int, list[float], list[tuple[float, float]]]:
     """Check the whole video at fps: the times that match, the time of its last frame, how many frames were checked,
-    and the times the camera cuts."""
+    the times the camera cuts, and where one shot fades into the next."""
 
     def attempt(parts: list[tuple[float, float]]) -> tuple[list[float], list[Sampled]]:
         hits: list[float] = []
@@ -470,7 +556,9 @@ def _sweep(
         # variable frame rate, damaged, or shorter than its container says: seeks in it miss frames or land past the
         # end, and only decoding from the start sees what is there
         hits, got = attempt([(0.0, math.inf)])
-    return hits, got[-1].last, sum(s.checked for s in got), find_cuts(sorted({c for s in got for c in s.changes}))
+    cuts = find_cuts(sorted({c for s in got for c in s.changes}))
+    fades = find_fades([p for s in got for p in s.pictures], cuts)
+    return hits, got[-1].last, sum(s.checked for s in got), cuts, fades
 
 
 @dataclass(frozen=True)
@@ -563,12 +651,14 @@ def _find(
         seen[t] = _looks(matcher, frame)
         return any(f.score >= threshold for f in seen[t])
 
-    hits, last, checked, cuts = _sweep(
+    hits, last, checked, cuts, fades = _sweep(
         path, estimate, FINE_FPS if short else coarse_fps, matches, cancelled, lambda f: report(base * f), decoder
     )
     if not checked:
         raise OSError(f"no frame of {path.name} could be decoded")
     length = last + 1 / fps
+    # a fade is a shot of its own: a face that shows through it says nothing of the shot it came from
+    cuts = sorted({*cuts, *(t for fade in fades for t in fade)})
     if not short and hits:
         # the person's first frame lies within one coarse step before a hit
         step = 1 / coarse_fps
@@ -599,7 +689,7 @@ def _find(
             fine([(0.0, max(b for _, b in missed))], lambda t, frame: any(a <= t <= b for a, b in missed) and check(t, frame))
     if hits:
         hits = hits + turned(seen, threshold, cuts)
-    kept = stretches(hits, 1 / FINE_FPS, length, margin, cuts)
+    kept = over_fades(stretches(hits, 1 / FINE_FPS, length, margin, cuts), fades)
     return Found(bridge(kept, seen, cuts, between) if whole_shot else kept, length, estimate)
 
 

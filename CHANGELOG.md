@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.39.0 (2026-12-25)
+
+### Features
+
+- **trim**: Decode videos on the media engine
+  ([`a6491d5`](https://github.com/BitWise-0x/Vaquero/commit/a6491d5cb6d71d4422ce06f0526e299d1480ad5d))
+
+
 ## v0.38.2 (2026-12-24)
 
 ### Bug Fixes

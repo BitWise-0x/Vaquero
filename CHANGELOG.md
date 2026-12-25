@@ -2,6 +2,19 @@
 
 <!-- version list -->
 
+## v0.40.0 (2026-12-25)
+
+### Documentation
+
+- Say what to do with older trims that freeze in VLC
+  ([`06aa9db`](https://github.com/BitWise-0x/Vaquero/commit/06aa9dbe3f984ff5a5d70625cd152965136c2c0c))
+
+### Features
+
+- **trim**: Trim every video type a scan reads
+  ([`70d8de2`](https://github.com/BitWise-0x/Vaquero/commit/70d8de2f90b6b184fd48887b55f49493b43cfd51))
+
+
 ## v0.39.2 (2026-12-25)
 
 ### Bug Fixes

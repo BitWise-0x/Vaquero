@@ -95,7 +95,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from vaquero import __version__, access, logs, macos, remote, theme
+from vaquero import __version__, access, leftovers, logs, macos, remote, theme
 from vaquero.logs import FileFormatter, duration, shorten
 from vaquero.menubar import StatusItem
 from vaquero.settings import (
@@ -894,10 +894,11 @@ class TrimWorker(Job):
                 log.info("trimming %s, %d of %d", video.name, i + 1, n, extra=link)
                 began = time.monotonic()
                 try:
-                    result = trim_video(
-                        self.matcher, video, self.person, self.threshold,
-                        lambda f, i=i: self.progress.emit(round((i + f) / n * 1000), 1000), lambda: self._cancel, self.options,
-                    )
+                    with leftovers.working_in(self.options.folder or video.parent, lambda: self._cancel):
+                        result = trim_video(
+                            self.matcher, video, self.person, self.threshold,
+                            lambda f, i=i: self.progress.emit(round((i + f) / n * 1000), 1000), lambda: self._cancel, self.options,
+                        )
                 except TrimCancelled:
                     break
                 except Exception as e:  # one video that cannot be trimmed must not stop the rest
@@ -2332,6 +2333,8 @@ def main() -> None:
     bundle = remote.running_bundle()
     if bundle:
         remote.clear_stale_staging(bundle.parent)
+    # beside the launch: a network drive can take long to answer
+    threading.Thread(target=leftovers.clear, daemon=True).start()
     if bundle and not w.settings.value(DONT_OFFER_MOVE_KEY, False, type=bool) and (why := access.move_offer_reason(bundle)):
         QTimer.singleShot(0, lambda: w.offer_move(bundle, why))
     if failed := remote.take_update_failure():

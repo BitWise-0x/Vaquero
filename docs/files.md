@@ -28,6 +28,7 @@ In `~/Library/Application Support/Vaquero`:
 | File | Contents |
 |---|---|
 | `vaquero-moves.csv` | One line per copied or moved file: `source,destination,action,run,trashed` |
+| `trimming.json` | The folders trims are working in, there only while one runs or after one was cut short |
 | `vaquero.lock` | Held while Vaquero runs, so only one copy runs at a time |
 
 The action is `moved` or `copied`, plus `, renamed` when the name was taken and both were kept, or `, overwrote` when the existing file was replaced; `moved, already there` when the destination already had the file byte for byte and only the original was removed (Undo copies it back). `run` groups the files of one copy or move, and `trashed` is where an overwritten file went in the Trash. **Edit > Undo** reverses the newest run and adds an `undone` line for it. Lines from older versions have only the first three columns.

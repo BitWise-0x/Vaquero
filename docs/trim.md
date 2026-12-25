@@ -35,11 +35,11 @@ The **Trim** section of the log shows the settings in use, one progress bar for 
 - Nothing is written for a video when no frame shows the person, or when its trim is cancelled.
 - Undo of the copy or move leaves trimmed videos in place.
 - A video the destination already had, or one the copy or move failed to place, is not trimmed.
-- While it is made, its parts are in a hidden `.vaquero-trim.partial` folder in the same place, which takes up to about twice the size of the finished video. The folder is removed when the trim ends, or by the next trim into that place if Vaquero was force quit.
+- While it is made, its parts are in a hidden `.vaquero-trim.partial` folder in the same place, which takes up to about twice the size of the finished video. The folder is removed when the trim ends. After a crash or a force quit, it is removed the next time Vaquero opens with that drive connected.
 
 ## Videos macOS cannot play
 
-MKV, most AVI, HEVC tagged `hev1`, AV1 and VP9 videos are trimmed from a temporary MP4 copy, made before the search in a hidden `.vaquero-copy.partial` folder in the destination and removed when the trim ends.
+MKV, most AVI, HEVC tagged `hev1`, AV1 and VP9 videos are trimmed from a temporary MP4 copy, made before the search in a hidden `.vaquero-copy.partial` folder in the destination and removed in the same way.
 
 - H.264 and HEVC pictures are copied unchanged, which takes seconds. Other formats, H.264 and HEVC in an AVI, and widescreen DVD pictures are encoded as HEVC at twice the original's bitrate or more.
 - AAC, AC-3, E-AC-3, ALAC and MP3 sound is copied; DTS, Opus, FLAC and the rest are encoded as AAC. Of several soundtracks, the default one is kept.

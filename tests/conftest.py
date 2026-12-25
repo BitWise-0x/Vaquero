@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from vaquero import macos
+from vaquero import leftovers, macos
 
 
 @pytest.fixture(autouse=True)
@@ -18,3 +18,11 @@ def fake_trash(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.Mon
 
     monkeypatch.setattr(macos, "trash", to_trash)
     return trash
+
+
+@pytest.fixture(autouse=True)
+def trim_record(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Trims note where they work in a record of the test's own, not the user's."""
+    record = tmp_path_factory.mktemp("Support") / "trimming.json"
+    monkeypatch.setattr(leftovers, "RECORD", record)
+    return record

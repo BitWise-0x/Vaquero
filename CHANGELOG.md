@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.39.2 (2026-12-25)
+
+### Bug Fixes
+
+- **trim**: Play in VLC past every cut, and keep to the source's bitrate
+  ([`ca03845`](https://github.com/BitWise-0x/Vaquero/commit/ca038455a97a617623cb9d1703c8eab4b70e3bff))
+
+
 ## v0.39.1 (2026-12-25)
 
 ### Bug Fixes

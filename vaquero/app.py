@@ -1731,6 +1731,7 @@ class Window(QMainWindow):
             "<p>Runs entirely offline. No photo or face ever leaves your Mac.</p>"
             "<p>MIT licensed.</p>"
             "<p>Detection: SCRFD · Recognition: ArcFace (InsightFace model packs)<br>"
+            "Changes of scene: TransNet V2<br>"
             "Inference: ONNX Runtime with Core ML on Apple Silicon</p>"
             "<p>InsightFace pretrained models are licensed for non-commercial research use only.</p>"
             '<p><a href="https://vaquero.bitwise0x.com">vaquero.bitwise0x.com</a> · '

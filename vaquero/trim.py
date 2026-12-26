@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import bisect
 import functools
+import itertools
 import logging
 import math
 import os
@@ -72,6 +73,7 @@ from CoreMedia import (
 )
 from Foundation import NSURL
 
+from vaquero import scenes
 from vaquero.convert import ConvertCancelled, ConvertError, How, NoRoom, Picture, convert
 from vaquero.engine import VIDEO_EXTS, FaceMatcher, _free_name, space_reserve
 from vaquero.video import (
@@ -107,11 +109,18 @@ FADE_STEADY = 0.2  # the share of the new picture grows evenly, within this
 FADE_TOGETHER = 0.3  # and over the whole picture at once, within this; a moving camera changes it bit by bit
 FADE_STILL = 0.5  # the shots on either side change less than this share of what the fade does
 FADE_OFF = 0.41  # and the three together stay under this
+UNSEEN = 1.0  # seconds kept without a match before the model looks for a change of scene in them
+BESIDE = 0.5  # and on either side of them, where a slow change can begin or end
+FADE_FACE = 0.5  # seconds a face has to hold within a fade: two mixed pictures can pass for the person in a sample or two
 WEAK = 0.1  # a face near a match may score this much under the threshold
 WEAK_FLOOR = 0.25  # but no less than this: strangers reach it
 SAME_PLACE = 0.3  # a followed face overlaps its box in the sample before by this much (intersection over union)
 SAME_FACE = 0.5  # and is this similar to it
 SCORE_SHARE = 0.5  # share of the progress bar the face passes take; the export takes the rest
+SCENE_SHARE = 0.3  # share of the search's second part that looking for changes of scene takes, before the fine pass
+FINE_SHARE = 0.9  # and that both take; what is left goes to the shots the fine pass adds
+SCENE_BATCH = 1200.0  # seconds of pictures for the model held at once, some 60 MB
+READ_SHARE = 0.6  # share of a look for changes of scene that reading the pictures takes, the model the rest
 JOIN_SHARE = 0.1  # share of the export its last steps, the sound and the join, take
 STALL_SECONDS = 60.0  # an export whose progress and file both stay still this long is restarted
 EXPORT_TRIES = 4
@@ -278,6 +287,55 @@ def _fades(pictures: list[tuple[float, np.ndarray]], cuts: list[float]) -> list[
             if np.abs(p[i + n] - p[i]).mean() >= FADE_CHANGE and (off := _fade(p, int(i), int(i + n))) is not None:
                 found.append((off, float(times[i]), float(times[i + n])))
     return found
+
+
+def split_fades(hits: list[float], fades: list[tuple[float, float]]) -> tuple[list[float], list[float]]:
+    """The hits in the shots, and those within a fade."""
+    within = {t for t in hits if any(a <= t + 1e-3 < b for a, b in fades)}
+    return [t for t in hits if t not in within], sorted(within)
+
+
+def unseen(kept: list[tuple[float, float]], hits: list[float], step: float) -> list[tuple[float, float]]:
+    """The parts of kept stretches without a match: over UNSEEN at either end, and over a step or so between two."""
+    hits = sorted(hits)
+    out: list[tuple[float, float]] = []
+    for a, b in kept:
+        inside = hits[bisect.bisect_left(hits, a) : bisect.bisect_right(hits, b)]
+        if not inside:
+            continue
+        out += [(x, y) for x, y in ((a, inside[0]), (inside[-1], b)) if y - x > UNSEEN]
+        out += [(x, y) for x, y in zip(inside, inside[1:]) if y - x > max(UNSEEN, 1.5 * step)]
+    return sorted(out)
+
+
+def find_scenes(
+    pictures: list[tuple[float, np.ndarray]], changes: list[tuple[float, float]], where: list[tuple[float, float]],
+    known: list[float], tick: Callable[[], None] = lambda: None,
+) -> tuple[list[float], list[tuple[float, float]]]:
+    """The cuts, and the slower changes of scene as (start, end), that the model finds in where and that are not
+    known: from its pictures of the video and each frame's difference from the one before."""
+    cuts: list[float] = []
+    slow: list[tuple[float, float]] = []
+    step = 1 / scenes.FPS
+    times = [t for t, _ in pictures]
+    asked = [(a, b) for a, b in where if times and a <= times[-1] and b >= times[0]]
+    if not asked:
+        return cuts, slow
+    start = bisect.bisect_left(times, min(a for a, _ in asked) - BESIDE)
+    stop = bisect.bisect_right(times, max(b for _, b in asked) + BESIDE)
+    for first, last in scenes.find_changes([p for _, p in pictures], start, stop, tick):
+        begins = times[first]
+        ends = times[last + 1] if last + 1 < len(times) else times[last] + step
+        if not any(begins <= b + step and ends >= a - step for a, b in asked):
+            continue
+        if any(begins - step <= t <= ends + step for t in known):
+            continue
+        near = [(change, t) for t, change in changes if begins - step <= t <= ends + step]
+        if last - first < 2 and near and max(near)[0] > CUT_ALONE * float(np.median([c for c, _ in near])):
+            cuts.append(max(near)[1])
+        else:
+            slow.append((begins, ends))
+    return cuts, slow
 
 
 def over_fades(kept: list[tuple[float, float]], fades: list[tuple[float, float]]) -> list[tuple[float, float]]:
@@ -659,14 +717,84 @@ def _find(
     length = last + 1 / fps
     # a fade is a shot of its own: a face that shows through it says nothing of the shot it came from
     cuts = sorted({*cuts, *(t for fade in fades for t in fade)})
+
+    def closely(
+        ranges: list[tuple[float, float]], fps: float, look: Callable[[float, Any], None], upto: float,
+        watch: bool = False,
+    ) -> list[Sampled]:
+        """_sample_all over ranges, taking the progress to upto."""
+        begun = shown[0]
+
+        def tick(f: float) -> None:
+            shown[0] = max(shown[0], begun + (upto - begun) * f)
+            report(shown[0])
+
+        got = _sample_all(path, estimate, ranges, fps, look, cancelled, tick, decoder, watch)
+        missed = [r for r, s in zip(ranges, got) if s.late or (s.ended and not s.checked)]
+        if missed:  # their seeks skipped frames: read through from the start, looking only there
+
+            def there(t: float, frame) -> None:
+                if any(a <= t <= b for a, b in missed):
+                    look(t, frame)
+
+            got += _sample_all(
+                path, estimate, [(0.0, max(b for _, b in missed))], fps, there, cancelled, tick, decoder, watch
+            )
+        return got
+
+    shown = [base]
+    examined: list[tuple[float, float]] = []
+
+    def shots_of(hits: list[float], step: float, upto: float) -> list[tuple[float, float]]:
+        """The stretches around hits, once the model has looked for changes of scene where they show no match."""
+        nonlocal cuts, fades
+        kept = stretches(split_fades(hits, fades)[0], 1 / FINE_FPS, length, margin, cuts)
+        where = [r for r in unseen(kept, hits, step) if not any(a <= r[0] and r[1] <= b for a, b in examined)]
+        if not where:
+            return kept
+        ranges = _joined([(max(0.0, a - scenes.CONTEXT), min(length, b + scenes.CONTEXT)) for a, b in where])
+        total, done, begun = sum(b - a for a, b in ranges), 0.0, shown[0]
+        while ranges:
+            size = max(1, bisect.bisect_right(list(itertools.accumulate(b - a for a, b in ranges)), SCENE_BATCH))
+            batch, ranges = ranges[:size], ranges[size:]
+            share = (upto - begun) * sum(b - a for a, b in batch) / total
+            pictures: dict[float, np.ndarray] = {}
+            got = closely(
+                batch, scenes.FPS, lambda t, frame: pictures.__setitem__(t, scenes.picture(frame)),
+                begun + done + share * READ_SHARE, watch=True,
+            )
+            changes = sorted({c for s in got for c in s.changes})
+            times = sorted(pictures)
+            for k, (a, b) in enumerate(batch, 1):
+
+                def tick() -> None:
+                    if cancelled():
+                        raise TrimCancelled
+
+                tick()
+                sharp, slow = find_scenes(
+                    [(t, pictures[t]) for t in times[bisect.bisect_left(times, a) : bisect.bisect_right(times, b)]],
+                    changes[bisect.bisect_left(changes, (a,)) : bisect.bisect_right(changes, (b, math.inf))],
+                    where, cuts, tick,
+                )
+                fades = sorted([*fades, *slow])
+                cuts = sorted({*cuts, *sharp, *(t for fade in slow for t in fade)})
+                shown[0] = max(shown[0], begun + done + share * (READ_SHARE + (1 - READ_SHARE) * k / len(batch)))
+                report(shown[0])
+            done += share
+        examined.extend(where)
+        return stretches(split_fades(hits, fades)[0], 1 / FINE_FPS, length, margin, cuts)
+
     if not short and hits:
         # the person's first frame lies within one coarse step before a hit
         step = 1 / coarse_fps
         coarse, hits = hits, []
         if whole_shot:  # a shot with a hit is settled: only what lies around it is left to check
             hits = coarse
-            ranges = gaps(
-                stretches(coarse, 1 / FINE_FPS, length, margin, cuts), length, max(step, NEAR), BETWEEN * between
+            settled = shots_of(coarse, step, base + (SCORE_SHARE - base) * SCENE_SHARE)
+            within = split_fades(coarse, fades)[1]
+            ranges = _joined(
+                gaps(settled, length, max(step, NEAR), BETWEEN * between) + windows(within, length, max(step, NEAR))
             )
         elif margin and step - 2 * (margin + PAD) < JOIN_GAP:
             # between two hits a step apart in one shot, the margin and JOIN_GAP close all but rare sub-second flicker
@@ -678,19 +806,22 @@ def _find(
             if matches(t, frame):
                 hits.append(t)
 
-        def fine(where: list[tuple[float, float]], look: Callable[[float, Any], None]) -> list[Sampled]:
-            return _sample_all(
-                path, estimate, where, FINE_FPS, look, cancelled, lambda f: report(base + (SCORE_SHARE - base) * f),
-                decoder,
-            )
-
-        missed = [r for r, s in zip(ranges, fine(ranges, check)) if s.late or (s.ended and not s.checked)]
-        if missed:  # their seeks skipped frames: read through from the start, checking only there
-            fine([(0.0, max(b for _, b in missed))], lambda t, frame: any(a <= t <= b for a, b in missed) and check(t, frame))
+        closely(ranges, FINE_FPS, check, base + (SCORE_SHARE - base) * FINE_SHARE)
+    spacing = 1 / FINE_FPS if short else 1 / coarse_fps
     if hits:
+        shots_of(hits, spacing, SCORE_SHARE)  # for its cuts: a turned face is not followed across one
         hits = hits + turned(seen, threshold, cuts)
-    kept = over_fades(stretches(hits, 1 / FINE_FPS, length, margin, cuts), fades)
-    return Found(bridge(kept, seen, cuts, between) if whole_shot else kept, length, estimate)
+    # a face within a fade keeps only the time it holds there: the rest shows the shot it came from
+    kept = shots_of(hits, spacing, SCORE_SHARE)
+    within = split_fades(hits, fades)[1]
+    if whole_shot:
+        kept = bridge(kept, seen, cuts, between)
+    kept = over_fades(kept, fades)
+    held = [
+        (a, b) for a, b in stretches(within, 1 / FINE_FPS, length, 0.0, cuts)
+        if (inside := [t for t in within if a - 2 * CUT_SLACK <= t <= b]) and inside[-1] - inside[0] >= FADE_FACE - 0.05
+    ]
+    return Found(_joined(kept + held, 2 * CUT_SLACK + 1e-6) if held else kept, length, estimate)
 
 
 def _insert(track, span, source, at) -> None:

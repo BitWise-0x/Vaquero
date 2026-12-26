@@ -93,10 +93,11 @@ class ScanResult:
     agree: int = 0  # reference photos the best face agrees with (similarity >= AGREE_SIM)
 
 
-def _session(path: Path, side: int = 0, cache: Path | None = None) -> ort.InferenceSession:
+def _session(path: Path, side: int = 0, cache: Path | None = None, program: bool = False) -> ort.InferenceSession:
     """side pins the input's open height and width and builds a Core ML program: a detector left with open
     dimensions runs its upsampling on the CPU, between Core ML partitions, at about a quarter of the speed.
-    cache, a folder of its own, keeps the model compiled for Core ML for the next session."""
+    cache, a folder of its own, keeps the model compiled for Core ML for the next session. program builds a Core ML
+    program without side."""
     if not path.is_file():
         raise FileNotFoundError(f"model not found: {path}")
     options = ort.SessionOptions()
@@ -107,6 +108,7 @@ def _session(path: Path, side: int = 0, cache: Path | None = None) -> ort.Infere
             # an override applies to every dimension of that name: one the batch shares stays open
             if isinstance(dim, str) and dim not in shape[:2]:
                 options.add_free_dimension_override_by_name(dim, side)
+    if side or program:
         coreml["ModelFormat"] = "MLProgram"
     available = ort.get_available_providers()
 

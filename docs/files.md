@@ -35,4 +35,4 @@ The action is `moved` or `copied`, plus `, renamed` when the name was taken and 
 
 ## Face model
 
-The face model lives in `~/Library/Application Support/Vaquero/models/`. A partial download stays in `~/Library/Application Support/Vaquero/downloads/` and resumes on the next attempt. The recognizer compiled for Core ML is kept in `~/Library/Caches/Vaquero/coreml/` and compiled again when it is missing, damaged or out of date. See [How it works](how-it-works.md#the-face-model).
+The face model lives in `~/Library/Application Support/Vaquero/models/`. A partial download stays in `~/Library/Application Support/Vaquero/downloads/` and resumes on the next attempt. The recognizer and, after the first trim, the model that finds changes of scene are kept compiled for Core ML in `~/Library/Caches/Vaquero/coreml/` and compiled again when missing, damaged or out of date. See [How it works](how-it-works.md#the-face-model).

@@ -728,6 +728,143 @@ def test_a_whole_shot_does_not_reach_back_through_a_fade(
     assert only == pytest.approx((opens, 70.0), abs=1.1)
 
 
+@pytest.mark.parametrize("hardware", [True, False])
+@pytest.mark.parametrize("showing, opens", [((40.95, 41.05), 42.3), ((41.0, 42.5), 41.0)])
+def test_a_fade_is_kept_only_while_a_face_holds_in_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, showing: tuple[float, float], opens: float, hardware: bool
+) -> None:
+    """The shot fades in from 40 to 42.5 s, the face matches from 45 s on, and in the fade while showing."""
+    path = tmp_path / "long.mp4"
+    out = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 12, (320, 180))
+    old, new = (cv2.resize(scene(k), (320, 180)) for k in (1, 2))
+    for k in range(80 * 12):
+        t = k / 12
+        gray = old + (new - old) * min(max((t - 40) / 2.5, 0), 1)
+        frame = np.repeat(gray[..., None], 3, axis=2)
+        if 45 <= t < 60 or showing[0] <= t < showing[1]:
+            frame[:40, :40] = (0, 0, 255)
+        out.write(frame.clip(0, 255).astype(np.uint8))
+    out.release()
+
+    def looks(_matcher, frame) -> list[trim.Look]:
+        blue, _, red = frame[5:35, 5:35].reshape(-1, 3).mean(axis=0)
+        return [face(1.0)] if red - blue > 120 else []
+
+    monkeypatch.setattr(trim, "_looks", looks)
+    if not hardware:
+        monkeypatch.setattr(trim, "HardwareFrames", trim.SoftwareFrames)
+
+    (only,) = search(path, whole_shot=10.0).stretches
+
+    assert only == (pytest.approx(opens, abs=0.35), pytest.approx(70.0, abs=1.1))
+
+
+def test_only_time_without_a_match_is_looked_at_for_a_change_of_scene() -> None:
+    hits = [10.0, 11.0, 12.0, 15.0, 30.0]
+
+    assert trim.unseen([(4.0, 20.0), (29.5, 30.5)], hits, 1.0) == [(4.0, 10.0), (12.0, 15.0), (15.0, 20.0)]
+    assert trim.unseen([(9.5, 15.5)], hits, 2.0) == []  # samples that far apart leave such gaps anyway
+
+
+@pytest.fixture
+def one_change(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The model finds a change in the pictures 12 and 13 of 24, and a longer one in 18 to 21."""
+    monkeypatch.setattr(trim.scenes, "find_changes", lambda *_: [(12, 13), (18, 21)])
+
+
+def test_a_change_of_scene_is_a_cut_on_the_frame_that_jumps_or_a_fade(one_change: None) -> None:
+    pictures = [(k / 12, BLACK) for k in range(24)]
+    changes = [(k / 24, 30.0 if k == 26 else 1.0) for k in range(48)]
+
+    assert trim.find_scenes(pictures, changes, [(0.0, 2.0)], []) == ([26 / 24], [(1.5, pytest.approx(22 / 12))])
+    assert trim.find_scenes(pictures, [(t, 1.0) for t, _ in changes], [(0.0, 1.2)], []) == ([], [(1.0, 14 / 12)])
+
+
+def test_a_change_of_scene_that_is_known_or_outside_the_time_asked_for_is_left_out(one_change: None) -> None:
+    pictures = [(k / 12, BLACK) for k in range(24)]
+
+    assert trim.find_scenes(pictures, [], [(0.0, 2.0)], [1.05, 1.6]) == ([], [])
+    assert trim.find_scenes(pictures, [], [(0.0, 0.8)], []) == ([], [])
+
+
+@pytest.mark.parametrize("hardware", [True, False])
+@pytest.mark.parametrize("lead", [6.0, 70.0])  # a short video is checked closely throughout, a long one is not
+@pytest.mark.parametrize("cut", [True, False])
+def test_a_whole_shot_does_not_reach_back_through_a_dark_cut(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cut: bool, lead: float, hardware: bool
+) -> None:
+    """The shot starts at lead, too like the dark one before it for find_cuts; the face matches from 3 s into it."""
+    path = tmp_path / "dark.mp4"
+    out = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 12, (320, 180))
+    old, new = (np.repeat(cv2.resize(scene(k), (320, 180))[..., None], 3, axis=2) * 0.07 + 10 for k in (3, 4))
+    for k in range(round((lead + 12) * 12)):
+        frame = (new if k / 12 >= lead or not cut else old).copy()
+        if k / 12 >= lead + 3:
+            frame[:40, :40] = (0, 0, 255)
+        out.write(frame.astype(np.uint8))
+    out.release()
+    monkeypatch.setattr(trim, "_looks", lambda _m, f: [face(1.0)] if f[5:35, 5:35, 2].mean() > 150 else [])
+    if not hardware:
+        monkeypatch.setattr(trim, "HardwareFrames", trim.SoftwareFrames)
+
+    ((opens, _),) = search(path, whole_shot=10.0).stretches
+
+    assert opens == pytest.approx(lead if cut else max(lead - 7, 0.0), abs=0.2)
+
+
+def test_a_turned_face_is_not_followed_across_a_cut_the_model_found(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A face that nearly matches ends the old shot, a dark cut before the one with the person."""
+    path = tmp_path / "dark.mp4"
+    out = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 12, (320, 180))
+    old, new = (np.repeat(cv2.resize(scene(k), (320, 180))[..., None], 3, axis=2) * 0.07 + 10 for k in (3, 4))
+    for k in range(18 * 12):
+        frame = (new if k >= 8 * 12 else old).copy()
+        if k >= 9 * 12:
+            frame[:40, :40] = (0, 0, 255)
+        elif 7 * 12 <= k < 8 * 12:
+            frame[:40, :40, 2] = 60
+        out.write(frame.astype(np.uint8))
+    out.release()
+
+    def looks(_matcher, frame) -> list[trim.Look]:
+        red = frame[5:35, 5:35, 2].mean()
+        return [face(1.0)] if red > 150 else [face(0.3)] if red > 45 else []
+
+    monkeypatch.setattr(trim, "_looks", looks)
+
+    assert search(path, whole_shot=10.0).stretches == [pytest.approx((8.0, 18.0), abs=0.2)]
+
+
+def test_looking_for_changes_of_scene_moves_the_bar_and_stops_when_cancelled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    video = tmp_path / "v.mp4"
+    out = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"mp4v"), 12, (320, 180))
+    for k in range(20 * 12):
+        frame = np.full((180, 320, 3), 60, np.uint8)
+        if 9 * 12 <= k < 10 * 12:
+            frame[:40, :40] = (0, 0, 255)
+        out.write(frame)
+    out.release()
+    monkeypatch.setattr(trim, "_looks", lambda _m, f: [face(1.0)] if f[5:35, 5:35, 2].mean() > 150 else [])
+    monkeypatch.setattr(trim, "SCENE_BATCH", 5.0)
+    looking, seen = [], []
+
+    def found(_pictures, _start, _stop, tick) -> list[tuple[int, int]]:
+        looking.append(True)
+        tick()
+        return []
+
+    monkeypatch.setattr(trim.scenes, "find_changes", found)
+    find_person(None, video, 0.35, seen.append, lambda: False, whole_shot=10.0)  # type: ignore[arg-type]
+
+    assert looking and seen == sorted(seen) and seen[-1] <= trim.SCORE_SHARE + 1e-9
+    looking.clear()
+    with pytest.raises(TrimCancelled):
+        find_person(None, video, 0.35, lambda _: None, lambda: bool(looking), whole_shot=10.0)  # type: ignore[arg-type]
+    assert len(looking) == 1
+
+
 # exporting
 
 

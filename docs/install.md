@@ -7,7 +7,7 @@ description: Download Vaquero, open it, and allow the folders it reads.
 
 - A Mac with Apple Silicon (M1 or later)
 - macOS 14.4 or later
-- About 900 MB free: the app, the face model it downloads on first launch, and the copy of it compiled for this Mac
+- About 1.1 GB free: the app, the face model it downloads on first launch, and the copies of its models compiled for this Mac
 
 ## Install
 
@@ -62,5 +62,5 @@ Drag **Vaquero** from Applications to the Trash. Its data, safe to delete:
 - `~/Library/Application Support/Vaquero`: the face model and the move journal
 - `~/Library/Logs/Vaquero`: logs and scan reports
 - `~/Library/Preferences/com.bitwise.Vaquero.plist`: settings
-- `~/Library/Caches/Vaquero`: the face model compiled for Core ML
+- `~/Library/Caches/Vaquero`: the models compiled for Core ML
 - `~/Library/Caches/com.bitwise0x.vaquero` and `~/Library/HTTPStorages/com.bitwise0x.vaquero`: download caches

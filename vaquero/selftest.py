@@ -31,6 +31,11 @@ def _libraries() -> None:
     ok, encoded = cv2.imencode(".png", np.zeros((4, 4, 3), np.uint8))
     check("OpenCV encodes and decodes", ok and cv2.imdecode(encoded, cv2.IMREAD_COLOR) is not None)
     check("HEIF support", bool(pi_heif.libheif_version()))
+    from vaquero import scenes
+
+    model = ort.InferenceSession(str(scenes.model_file()), providers=["CPUExecutionProvider"])
+    still = np.zeros((1, scenes.WINDOW, scenes.HEIGHT, scenes.WIDTH, 3), np.uint8)
+    check("scene change model", [out.shape for out in model.run(None, {"frames": still})] == [(1, scenes.WINDOW)] * 2)
     import AVFoundation as AVF  # noqa: N814 (framework module)
 
     from vaquero.convert import How, convert

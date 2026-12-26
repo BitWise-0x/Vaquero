@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from vaquero import leftovers, macos
+from vaquero import leftovers, macos, scenes
 
 
 @pytest.fixture(autouse=True)
@@ -26,3 +26,9 @@ def trim_record(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.Mo
     record = tmp_path_factory.mktemp("Support") / "trimming.json"
     monkeypatch.setattr(leftovers, "RECORD", record)
     return record
+
+
+@pytest.fixture(autouse=True, scope="session")
+def scene_model_cache(tmp_path_factory: pytest.TempPathFactory) -> None:
+    """The scene change model is compiled into a folder of the tests' own, once a run."""
+    scenes.COREML_CACHE = tmp_path_factory.mktemp("coreml")

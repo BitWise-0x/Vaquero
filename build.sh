@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds dist/Vaquero.app and dist/Vaquero-<version>-arm64.dmg (Apple Silicon only: onnxruntime
-# ships no Intel macOS wheels). Models are not bundled: the app downloads its pack on first launch.
+# ships no Intel macOS wheels). The face model is not bundled: the app downloads its pack on first launch.
 # Both are signed with the Developer ID identity, notarized and stapled; the app runs its self-test first.
 #   VAQUERO_SIGN_IDENTITY   codesign identity, name or SHA-1 (default: the team's Vaquero certificate)
 #   VAQUERO_NOTARY_KEY      App Store Connect API key (.p8) path, with VAQUERO_NOTARY_KEY_ID and
@@ -44,6 +44,7 @@ uv run pyinstaller --noconfirm --windowed --name Vaquero \
   --add-data assets/buffalo.png:assets \
   --add-data assets/MenuBar-18.png:assets \
   --add-data assets/MenuBar-36.png:assets \
+  --add-data assets/transnetv2.onnx:assets \
   --add-data LICENSE:. \
   --add-data THIRD_PARTY_NOTICES.md:. \
   vaquero/__main__.py

@@ -2,6 +2,19 @@
 
 <!-- version list -->
 
+## v0.41.0 (2026-12-26)
+
+### Documentation
+
+- Describe fades in Trim and the space Vaquero needs
+  ([`fd64971`](https://github.com/BitWise-0x/Vaquero/commit/fd649714292405325f45a76bb04db351dec156c3))
+
+### Features
+
+- **trim**: Find changes of scene of every kind with a trained model
+  ([`431c388`](https://github.com/BitWise-0x/Vaquero/commit/431c38848279f4cb5e3e2f95f38a391abd138075))
+
+
 ## v0.40.4 (2026-12-25)
 
 ### Bug Fixes

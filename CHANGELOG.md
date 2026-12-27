@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.41.1 (2026-12-27)
+
+### Bug Fixes
+
+- **help**: Describe every change of scene that ends a trimmed stretch
+  ([`511a862`](https://github.com/BitWise-0x/Vaquero/commit/511a8621853829f37c4d8c1a646a5201ab7e7a30))
+
+
 ## v0.41.0 (2026-12-26)
 
 ### Documentation

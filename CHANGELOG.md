@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.41.2 (2026-12-28)
+
+### Bug Fixes
+
+- **about**: Say that bundled libraries keep their own licenses
+  ([`e6f397f`](https://github.com/BitWise-0x/Vaquero/commit/e6f397f2329b3b86cc5b3552ff0ffa9065b98c63))
+
+
 ## v0.41.1 (2026-12-27)
 
 ### Bug Fixes

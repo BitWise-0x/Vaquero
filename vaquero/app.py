@@ -1730,7 +1730,7 @@ class Window(QMainWindow):
             f"<p>{html.escape(SLOGAN)}</p>"
             "<p>Free, open source, no account, 100% private</p>"
             "<p>Runs entirely offline. No photo or face ever leaves your Mac.</p>"
-            "<p>MIT licensed.</p>"
+            "<p>Vaquero's code is MIT licensed. Bundled libraries keep their own licenses, some of them GPL.</p>"
             "<p>Detection: SCRFD · Recognition: ArcFace (InsightFace model packs)<br>"
             "Changes of scene: TransNet V2<br>"
             "Inference: ONNX Runtime with Core ML on Apple Silicon</p>"

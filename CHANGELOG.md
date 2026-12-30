@@ -2,6 +2,24 @@
 
 <!-- version list -->
 
+## v0.41.3 (2026-12-30)
+
+### Bug Fixes
+
+- **site**: Opt out of AI training in robots.txt
+  ([`424583a`](https://github.com/BitWise-0x/Vaquero/commit/424583a346e2335c68e4d4ee987fc5a9a4f6db68))
+
+### Chores
+
+- Ignore .mcp
+  ([`1bd0a99`](https://github.com/BitWise-0x/Vaquero/commit/1bd0a99317e6ca54d046e6ecdaff8449eb21d37d))
+
+### Documentation
+
+- Update the screenshots to 0.41.2 and list every bundled library
+  ([`a3b63fc`](https://github.com/BitWise-0x/Vaquero/commit/a3b63fc28273c3ec32edde38d6841780030fcef8))
+
+
 ## v0.41.2 (2026-12-28)
 
 ### Bug Fixes

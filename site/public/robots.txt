@@ -1,4 +1,8 @@
 User-agent: *
 Allow: /
 
+User-Agent: Applebot-Extended
+User-Agent: Google-Extended
+Disallow: /
+
 Sitemap: https://vaquero.bitwise0x.com/sitemap-index.xml

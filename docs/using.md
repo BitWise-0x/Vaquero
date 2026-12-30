@@ -106,7 +106,7 @@ Vaquero shows in the Dock, in the menu bar, or both; choose in **Settings**. One
 | File | Scan (⌘R), Round up (⌘E), Cancel (⌘.), Open Last Scan Report, Show Logs Folder, Close Window (⌘W) |
 | Edit | Undo (⌘Z), Cut, Copy, Paste, Select All |
 | Window | Minimize (⌘M), Zoom, Vaquero |
-| Help | Vaquero Help, Open Log, Show Logs Folder, Vaquero Website, Report an Issue… |
+| Help | Vaquero Help (⌘?), Open Log, Show Logs Folder, Vaquero Website, Report an Issue… |
 
 ## Settings
 

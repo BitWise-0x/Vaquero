@@ -40,7 +40,7 @@ Vaquero uses `buffalo_l`, a face model pack from [InsightFace](https://github.co
 
 | Pack | Files | Size | Recognizer |
 |---|---|---|---|
-| `buffalo_l` | `det_10g.onnx`, `w600k_r50.onnx` | 183 MB | ArcFace R50, WebFace600K |
+| `buffalo_l` | `det_10g.onnx`, `w600k_r50.onnx` | 191 MB | ArcFace R50, WebFace600K |
 
 On first launch, the app downloads `buffalo_l.zip`, unmodified, from Vaquero's own [model release](https://github.com/BitWise-0x/Vaquero/releases/tag/model-buffalo_l-1), falling back to InsightFace's [model-zoo](https://github.com/deepinsight/insightface/releases/tag/model-zoo) and [v0.7](https://github.com/deepinsight/insightface/releases/tag/v0.7) releases of the same file. The archive is checked against a pinned size and SHA-256, and the detector and recognizer against their own pinned SHA-256, before they are unpacked into `~/Library/Application Support/Vaquero/models/buffalo_l/`. Each launch checks the installed files against their pinned sizes and downloads a damaged pack again.
 
